@@ -83,6 +83,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   a secret. `EnvVar` (job submission and agent assignment) gains `secret`
   (default false), so submitters can flag their own; agents mask at the source
   and the server masks again. Logs stored before this change are unchanged.
+  A secret held back at the end of a chunk is never released in clear after an
+  idle pause (it is masked and the rest of the secret is masked as it arrives),
+  a short secret that begins a longer one waits for the next chunk, and the
+  pieces of a line Docker splits at 16 KiB are joined without their timestamp
+  prefix before masking.
 - Run-scoped pipeline RPCs check the repository. `StreamStepLogs`,
   `ListArtifacts` and `DownloadArtifact` gain a `repo_id` field, and together
   with `GetStepLogs`, `CancelPipeline` and `RetryPipeline` they now load the

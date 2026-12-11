@@ -361,6 +361,10 @@ impl LogCollector {
 struct StreamRedactors {
     stdout: Option<RedactStream>,
     stderr: Option<RedactStream>,
+    /// Per stream: the previous frame stopped without a newline, i.e. it was
+    /// the first part of a record Docker split at 16 KiB.
+    stdout_partial: bool,
+    stderr_partial: bool,
 }
 
 impl StreamRedactors {
@@ -368,6 +372,8 @@ impl StreamRedactors {
         Self {
             stdout: redactor.map(Redactor::stream),
             stderr: redactor.map(Redactor::stream),
+            stdout_partial: false,
+            stderr_partial: false,
         }
     }
 
@@ -379,6 +385,20 @@ impl StreamRedactors {
     }
 
     fn push(&mut self, stream: LogStream, text: &str) -> String {
+        // Docker prefixes every record with a timestamp, including each 16 KiB
+        // piece of a long line. A piece that continues the previous one is
+        // joined to it without its prefix, so a secret straddling the split is
+        // seen whole.
+        let partial = match stream {
+            LogStream::Stdout => &mut self.stdout_partial,
+            LogStream::Stderr => &mut self.stderr_partial,
+        };
+        let continues = std::mem::replace(partial, !text.is_empty() && !text.ends_with('\n'));
+        let text = if continues {
+            strip_record_timestamp(text)
+        } else {
+            text
+        };
         match self.slot(stream) {
             Some(r) => r.push(text),
             None => text.to_string(),
@@ -424,6 +444,22 @@ impl StreamRedactors {
         }
         out
     }
+}
+
+/// Drop the leading `2026-01-02T03:04:05.123456789Z ` timestamp Docker puts on
+/// every record. Text without one is returned unchanged.
+fn strip_record_timestamp(text: &str) -> &str {
+    let Some((first, rest)) = text.split_once(' ') else {
+        return text;
+    };
+    let looks_like_timestamp = first.len() >= 20
+        && first.as_bytes()[0].is_ascii_digit()
+        && first.contains('T')
+        && first.ends_with('Z')
+        && first
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b':' | b'.' | b'T' | b'Z'));
+    if looks_like_timestamp { rest } else { text }
 }
 
 async fn emit_lines(
@@ -587,6 +623,7 @@ mod tests {
     use super::{
         LogCollector, LogLine, LogStream, decode_substep_name, overlap_len, parse_output_lines,
     };
+    use super::{StreamRedactors, strip_record_timestamp};
     use crate::docker::container::{SUBSTEP_FINISH_MARKER, SUBSTEP_START_MARKER};
     use crate::redact::Redactor;
     use muli_core::job::model::{EnvVar, Job, JobSpec, PriorityTier};
@@ -749,5 +786,63 @@ mod tests {
         collector.push_line(line(0, "token=s3cr3t-token")).await;
         let lines = collector.drain().await;
         assert_eq!(lines[0].message, "token=s3cr3t-token");
+    }
+
+    #[test]
+    fn a_secret_split_across_a_partial_record_boundary_is_masked() {
+        // Docker prefixes every record with a timestamp, also each 16 KiB piece
+        // of a long line, so the pieces arrive as separate frames.
+        let redactor = Redactor::new(["s3cr3t-token-value"]).unwrap();
+        let mut r = StreamRedactors::new(Some(&redactor));
+        let filler = "x".repeat(16 * 1024 - 8);
+        let first = format!("2026-01-02T03:04:05.123456789Z {filler} s3cr3t-tok");
+        let second = "2026-01-02T03:04:05.123456790Z en-value tail\n";
+        let mut out = r.push(LogStream::Stdout, &first);
+        out.push_str(&r.push(LogStream::Stdout, second));
+        for (_, rest) in r.finish() {
+            out.push_str(&rest);
+        }
+        assert!(
+            !out.contains("s3cr3t"),
+            "leaked: {}",
+            &out[out.len() - 40..]
+        );
+        assert!(!out.contains("en-value"));
+        assert!(out.ends_with("*** tail\n"));
+        // The first record keeps its own timestamp; the continuation's is gone.
+        assert!(out.starts_with("2026-01-02T03:04:05.123456789Z "));
+        assert!(!out.contains("123456790Z"));
+    }
+
+    #[test]
+    fn a_new_record_after_a_complete_line_keeps_its_timestamp() {
+        let redactor = Redactor::new(["s3cr3t-token-value"]).unwrap();
+        let mut r = StreamRedactors::new(Some(&redactor));
+        let a = r.push(LogStream::Stdout, "2026-01-02T03:04:05.1Z one\n");
+        let b = r.push(LogStream::Stdout, "2026-01-02T03:04:06.2Z two\n");
+        assert_eq!(a, "2026-01-02T03:04:05.1Z one\n");
+        assert_eq!(b, "2026-01-02T03:04:06.2Z two\n");
+        // stdout and stderr are tracked separately.
+        let c = r.push(LogStream::Stdout, "2026-01-02T03:04:07.3Z partial");
+        let d = r.push(LogStream::Stderr, "2026-01-02T03:04:08.4Z err\n");
+        assert!(c.starts_with("2026-01-02T03:04:07.3Z"));
+        assert_eq!(d, "2026-01-02T03:04:08.4Z err\n");
+    }
+
+    #[test]
+    fn only_timestamp_prefixes_are_stripped() {
+        assert_eq!(
+            strip_record_timestamp("2026-01-02T03:04:05.123456789Z rest of it"),
+            "rest of it"
+        );
+        assert_eq!(
+            strip_record_timestamp("no timestamp here"),
+            "no timestamp here"
+        );
+        assert_eq!(strip_record_timestamp("abc"), "abc");
+        assert_eq!(
+            strip_record_timestamp("12345 not a stamp"),
+            "12345 not a stamp"
+        );
     }
 }

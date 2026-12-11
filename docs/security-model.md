@@ -24,8 +24,7 @@ ambient registry token and variables built from a secret) are replaced with
 `***`, in raw, base64 and percent-encoded form. Values shorter than 4 characters
 are not masked. Masking is by value, so it cannot catch a secret a script
 transforms in other ways (hashing, splitting into pieces, reversing); treat it as
-a safety net, not a reason to print secrets. A secret spanning a Docker log
-record boundary of more than 16 KiB may escape detection.
+a safety net, not a reason to print secrets.
 
 ### Scoped registry tokens
 
