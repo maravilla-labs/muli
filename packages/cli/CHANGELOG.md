@@ -5,6 +5,12 @@ All notable changes to the `@maravilla-labs/muli` CLI are documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2026-12-11
+
+### Security
+
+- Raised the minimum versions of the gRPC and protobuf runtime dependencies (`@grpc/grpc-js` 1.14.7, `protobufjs` 7.6.6) and refreshed the lockfile (also `ws` 8.23.2 through `ink`), which fixes the published advisories for crafted protobuf input, malformed gRPC messages and WebSocket memory use. No behavior change.
+
 ## [0.1.3] - 2026-03-10
 
 ### Fixed
