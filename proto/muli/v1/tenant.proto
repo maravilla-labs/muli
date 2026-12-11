@@ -50,6 +50,15 @@ message CreateTenantRequest {
 message GetTenantRequest    { string id = 1; }
 message ListTenantsRequest  {}
 message ListTenantsResponse { repeated Tenant tenants = 1; }
+// Deletes the tenant and purges everything it holds: repositories (including
+// their on-disk git data and LFS objects), registry packages, blobs and tokens,
+// webhooks, users, organizations, pipelines, releases, jobs and the per-tenant
+// database. The call is idempotent: repeating it finishes a partial purge, and
+// deleting a tenant that is already gone succeeds. It answers only after the
+// data is removed.
+//
+// Callers must send gRPC metadata `x-tenant-id: <id>` equal to `id`; a request
+// for any other tenant is refused with PERMISSION_DENIED.
 message DeleteTenantRequest { string id = 1; }
 message DeleteTenantResponse {}
 

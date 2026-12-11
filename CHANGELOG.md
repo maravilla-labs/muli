@@ -7,6 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Security
+- `DeleteTenant` now purges everything the tenant holds, not just the tenant
+  record: repositories (bare git data and LFS objects), registry packages,
+  blobs and tokens, release assets, pipeline artifacts and caches, webhooks,
+  users, organizations, pipelines, jobs and logs, quotas and limits, and the
+  per-tenant database. The call is idempotent: repeating it finishes a
+  partial purge, deleting a tenant that is already gone succeeds, and it
+  answers only after the data is removed. The record is deleted last. A tenant
+  id recreated afterwards starts empty. Callers send metadata
+  `x-tenant-id: <id>` (documented on the proto).
+
 ## [0.5.6] - 2026-11-17
 
 ### Security

@@ -89,4 +89,10 @@ pub trait TenantStore: Send + Sync {
 
     /// Delete a tenant by its ID.
     async fn delete_tenant(&self, id: &str) -> Result<()>;
+
+    /// Remove every row the tenant holds in the store (repositories, tokens,
+    /// users, webhooks, pipelines, releases, jobs, quotas, limits, ...), except
+    /// the tenant record itself. Idempotent: purging an unknown or already
+    /// purged tenant succeeds. Files on disk are the caller's concern.
+    async fn purge_tenant_data(&self, id: &str) -> Result<()>;
 }

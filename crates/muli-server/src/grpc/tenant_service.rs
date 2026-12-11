@@ -36,6 +36,8 @@ pub struct TenantServiceImpl {
     pub pipeline_run_store: Arc<dyn PipelineRunStore>,
     /// Per-namespace git storage measurement (cached).
     pub namespace_usage: Arc<NamespaceUsageMeter>,
+    /// Filesystem locations purged when a tenant is deleted.
+    pub data_roots: crate::tenant_purge::TenantDataRoots,
 }
 
 fn tenant_to_proto(t: &Tenant) -> ProtoTenant {
@@ -186,16 +188,29 @@ impl TenantService for TenantServiceImpl {
             return Err(Status::permission_denied("can only delete your own tenant"));
         }
 
+        // Purge everything the tenant holds, then the tenant record last, so a
+        // failed or interrupted call can simply be repeated. Unknown or already
+        // deleted tenants succeed: the end state is the same.
+        self.data_roots
+            .purge(&req.id)
+            .await
+            .map_err(|e| Status::internal(format!("Failed to remove tenant files: {e}")))?;
         self.tenant_store
+            .purge_tenant_data(&req.id)
+            .await
+            .map_err(|e| Status::internal(format!("Failed to purge tenant data: {e}")))?;
+        if self
+            .tenant_store
             .get_tenant(&req.id)
             .await
             .map_err(|e| Status::internal(format!("Failed to look up tenant: {e}")))?
-            .ok_or_else(|| Status::not_found(format!("tenant {} not found", req.id)))?;
-
-        self.tenant_store
-            .delete_tenant(&req.id)
-            .await
-            .map_err(|e| Status::internal(format!("Failed to delete tenant: {e}")))?;
+            .is_some()
+        {
+            self.tenant_store
+                .delete_tenant(&req.id)
+                .await
+                .map_err(|e| Status::internal(format!("Failed to delete tenant: {e}")))?;
+        }
 
         info!(
             operation = "delete_tenant",
@@ -441,5 +456,148 @@ impl TenantService for TenantServiceImpl {
             tenant_storage_bytes,
             unmeasured_repo_count: usage.unmeasured_repo_count,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use muli_core::git::Repository;
+    use muli_store::sqlite::{
+        SqliteJobStore, SqlitePipelineRunStore, SqliteRepositoryStore, SqliteStoreFactory,
+        SqliteTenantLimitsStore, SqliteTenantQuotaStore,
+    };
+
+    struct Harness {
+        svc: TenantServiceImpl,
+        repos: Arc<dyn RepositoryStore>,
+        dir: tempfile::TempDir,
+    }
+
+    async fn harness() -> Harness {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        let factory = SqliteStoreFactory::new(&data).await.unwrap();
+        let repos: Arc<dyn RepositoryStore> = Arc::new(SqliteRepositoryStore::new(factory.clone()));
+        let git_root = data.join("git");
+        let svc = TenantServiceImpl {
+            tenant_store: Arc::new(factory.create_tenant_store()),
+            tenant_limits_store: Arc::new(SqliteTenantLimitsStore::new(factory.clone())),
+            tenant_quota_store: Arc::new(SqliteTenantQuotaStore::new(factory.clone())),
+            repo_store: repos.clone(),
+            job_store: Arc::new(SqliteJobStore::new(factory.clone())),
+            pipeline_run_store: Arc::new(SqlitePipelineRunStore::new(factory.clone())),
+            namespace_usage: Arc::new(NamespaceUsageMeter::new(repos.clone(), git_root.clone())),
+            data_roots: crate::tenant_purge::TenantDataRoots::new(
+                &data,
+                &git_root,
+                &data.join("registry"),
+            ),
+        };
+        Harness { svc, repos, dir }
+    }
+
+    fn as_tenant<T>(msg: T, tenant: &str) -> Request<T> {
+        let mut req = Request::new(msg);
+        req.metadata_mut()
+            .insert("x-tenant-id", tenant.parse().unwrap());
+        req
+    }
+
+    async fn create(h: &Harness, id: &str) {
+        h.svc
+            .create_tenant(Request::new(CreateTenantRequest {
+                id: id.into(),
+                name: id.into(),
+                description: String::new(),
+            }))
+            .await
+            .unwrap();
+    }
+
+    async fn delete(h: &Harness, id: &str, caller: &str) -> Result<(), Status> {
+        h.svc
+            .delete_tenant(as_tenant(DeleteTenantRequest { id: id.into() }, caller))
+            .await
+            .map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn delete_tenant_purges_rows_and_files_and_is_idempotent() {
+        let h = harness().await;
+        create(&h, "acme").await;
+        create(&h, "other").await;
+
+        let mut ids = Vec::new();
+        for tenant in ["acme", "other"] {
+            let repo = Repository::new(
+                tenant.into(),
+                "team".into(),
+                "site".into(),
+                "alice".into(),
+                false,
+            )
+            .unwrap();
+            ids.push(h.repos.create_repository(&repo).await.unwrap());
+            for sub in ["git", "registry/npm", "releases/assets"] {
+                let f = h.dir.path().join(sub).join(tenant).join("data");
+                tokio::fs::create_dir_all(f.parent().unwrap())
+                    .await
+                    .unwrap();
+                tokio::fs::write(&f, b"x").await.unwrap();
+            }
+        }
+
+        delete(&h, "acme", "acme").await.unwrap();
+        assert!(h.repos.get_repository(&ids[0]).await.unwrap().is_none());
+        assert!(!h.dir.path().join("git/acme").exists());
+        assert!(!h.dir.path().join("releases/assets/acme").exists());
+
+        // Recreating the id starts empty.
+        create(&h, "acme").await;
+        assert!(h.repos.list_repositories("acme").await.unwrap().is_empty());
+        assert!(h.repos.get_repository(&ids[0]).await.unwrap().is_none());
+
+        // A second delete, and a delete of a tenant that never existed, succeed.
+        delete(&h, "acme", "acme").await.unwrap();
+        delete(&h, "acme", "acme").await.unwrap();
+        delete(&h, "ghost", "ghost").await.unwrap();
+
+        // The second tenant in the same installation is untouched.
+        assert!(h.repos.get_repository(&ids[1]).await.unwrap().is_some());
+        assert!(h.dir.path().join("git/other/data").exists());
+    }
+
+    #[tokio::test]
+    async fn delete_tenant_finishes_a_partial_purge() {
+        let h = harness().await;
+        create(&h, "acme").await;
+        // Tenant row already gone, files left behind by an interrupted purge.
+        h.svc.tenant_store.delete_tenant("acme").await.unwrap();
+        let f = h.dir.path().join("registry/acme/npm/pkg");
+        tokio::fs::create_dir_all(f.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(&f, b"x").await.unwrap();
+
+        delete(&h, "acme", "acme").await.unwrap();
+        assert!(!h.dir.path().join("registry/acme").exists());
+    }
+
+    #[tokio::test]
+    async fn delete_tenant_refuses_another_tenant() {
+        let h = harness().await;
+        create(&h, "acme").await;
+        create(&h, "other").await;
+        let err = delete(&h, "acme", "other").await.unwrap_err();
+        assert_eq!(err.code(), tonic::Code::PermissionDenied);
+        assert!(
+            h.svc
+                .tenant_store
+                .get_tenant("acme")
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 }

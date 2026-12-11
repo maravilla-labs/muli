@@ -208,6 +208,17 @@ kill -TERM $(pgrep muli-server)
 kill -KILL $(pgrep muli-server)
 ```
 
+### Deleting a tenant
+
+`TenantService.DeleteTenant` (metadata `x-tenant-id` must equal the id being
+deleted) removes the tenant's data, not just its record: repositories and LFS
+objects under `{git_root}/{tenant}`, the registry tree under
+`{registry_root}/{tenant}`, release assets, pipeline artifacts and caches, the
+per-tenant database `<tenant>.db`, and the tenant's rows in `_global.db`
+(tokens, jobs, quotas, limits). The tenant record is removed last. The call is
+idempotent, so after an interruption simply call it again; it succeeds for a
+tenant that no longer exists. Take a backup first: deletion is permanent.
+
 ---
 
 ## 4. Backup and Restore

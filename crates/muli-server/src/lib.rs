@@ -20,6 +20,7 @@ pub mod shutdown;
 mod start_grpc;
 pub mod startup;
 pub(crate) mod stores;
+pub mod tenant_purge;
 pub mod watchdog;
 
 pub use pipeline_trigger::PipelineTriggerImpl;

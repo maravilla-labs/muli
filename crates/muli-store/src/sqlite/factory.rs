@@ -602,6 +602,33 @@ impl SqliteStoreFactory {
         Ok(self.tenant_conns.get(tenant_id).unwrap().value().clone())
     }
 
+    /// Close and delete a tenant's database file (and its WAL/SHM/journal
+    /// siblings). Idempotent: a tenant without a database file is a no-op.
+    ///
+    /// A later `tenant_conn` for the same id creates a fresh, empty database.
+    pub async fn drop_tenant_db(&self, tenant_id: &str) -> Result<()> {
+        Self::validate_tenant_id(tenant_id)?;
+        self.tenant_conns.remove(tenant_id);
+        self.tenant_access.remove(tenant_id);
+        for suffix in ["db", "db-wal", "db-shm", "db-journal"] {
+            let path = self.data_dir.join(format!("{tenant_id}.{suffix}"));
+            match tokio::fs::remove_file(&path).await {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(MuliError::Storage(format!(
+                        "remove {}: {e}",
+                        path.display()
+                    )));
+                }
+            }
+        }
+        // Make the id list rescan the disk on next use.
+        let mut cache = self.cached_tenant_ids.write().await;
+        cache.0.retain(|id| id != tenant_id);
+        Ok(())
+    }
+
     /// Return a global connection from the round-robin pool.
     pub fn global_conn(&self) -> Arc<Connection> {
         let i = self.global_conn_idx.fetch_add(1, Ordering::Relaxed) % self.global_conns.len();

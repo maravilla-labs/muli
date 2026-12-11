@@ -91,7 +91,43 @@ impl TenantStore for SqliteTenantStore {
             Ok(())
         }
     }
+
+    async fn purge_tenant_data(&self, id: &str) -> Result<()> {
+        let conn = self.factory.global_conn();
+        let id_owned = id.to_string();
+        conn.call(move |c| {
+            let tx = c.transaction()?;
+            tx.execute(
+                "DELETE FROM job_logs WHERE job_id IN (SELECT id FROM jobs WHERE tenant_id = ?1)",
+                rusqlite::params![id_owned],
+            )?;
+            for table in TENANT_SCOPED_GLOBAL_TABLES {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE tenant_id = ?1"),
+                    rusqlite::params![id_owned],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .map_err(store_err)?;
+        self.factory.drop_tenant_db(id).await
+    }
 }
+
+/// Tables in the shared database that carry a `tenant_id` column (everything
+/// except `tenants` itself; `job_logs` is keyed by job and handled separately).
+const TENANT_SCOPED_GLOBAL_TABLES: &[&str] = &[
+    "jobs",
+    "registry_tokens",
+    "tenant_quotas",
+    "registry_visibility",
+    "ssh_key_fingerprints",
+    "global_git_tokens",
+    "tenant_limits",
+    "tenant_daily_run_counts",
+];
 
 #[cfg(test)]
 mod tests {

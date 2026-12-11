@@ -147,6 +147,11 @@ pub(crate) async fn start_grpc(
             stores.repo_store.clone(),
             config.effective_git_root(),
         )),
+        data_roots: crate::tenant_purge::TenantDataRoots::new(
+            std::path::Path::new(&config.data_dir),
+            &config.effective_git_root(),
+            &config.effective_registry_root(),
+        ),
     };
 
     let pipeline_service = PipelineServiceImpl {
