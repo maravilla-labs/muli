@@ -46,6 +46,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   mismatch is the same NotFound as a missing asset. New setting
   `MULI_RELEASE_REQUIRE_RELEASE_ID` (default `false`) refuses downloads that
   omit `release_id`.
+- Scoped registry tokens: npm stores `@scope/name` as `scope__name`, so two
+  names could share one directory (`@acme/x__y` and `@acme__x/y`). Publishing an
+  npm package whose name contains `__` is now refused (400), and a scoped token
+  is refused (403) on any npm name containing it; packages stored earlier under
+  such names stay readable for unscoped tokens. Only paths of the Luat route
+  shape (`@scope/name` after `/index/` or `/api/v1/packages/`) are scope-checked
+  as Luat; other `/index/...` paths (the Cargo index) are refused to scoped
+  tokens like every non-npm, non-Luat format.
 - New administrative RPC `MoveRegistryNamespace(source_tenant_id,
   target_tenant_id, namespace, dry_run)` moves every npm, Luat and Maven
   package of a namespace (`@acme`: npm and Luat scope; `acme`: also Maven group

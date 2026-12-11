@@ -44,6 +44,24 @@ fn validate_npm_package_name(name: &str) -> StorageResult<()> {
     Ok(())
 }
 
+/// Whether a package name is safe to WRITE. A scoped name is stored as
+/// `scope__name`, so a `__` inside the scope or the name makes two different
+/// names share one directory (`@acme/x__y` and `@acme__x/y`). New packages with
+/// `__` are refused; ones stored earlier stay readable.
+pub fn is_storable_package_name(name: &str) -> bool {
+    !name.contains("__")
+}
+
+fn require_storable(name: &str) -> StorageResult<()> {
+    if is_storable_package_name(name) {
+        Ok(())
+    } else {
+        Err(StorageError::InvalidInput(format!(
+            "npm package name must not contain \"__\": {name:?}"
+        )))
+    }
+}
+
 /// Validate a single path component: reject empty, '..', path separators, null bytes.
 fn validate_path_component(s: &str) -> StorageResult<()> {
     if s.is_empty() || s.contains("..") || s.contains('/') || s.contains('\\') || s.contains('\0') {
@@ -101,6 +119,7 @@ pub async fn write_packument(
     package_name: &str,
     packument: &Packument,
 ) -> StorageResult<()> {
+    require_storable(package_name)?;
     let dir = package_dir(storage, tenant_id, package_name)?;
     fs::create_dir_all(&dir).await?;
     let path = dir.join("metadata.json");
@@ -118,6 +137,7 @@ pub async fn store_tarball(
     filename: &str,
     data: &[u8],
 ) -> StorageResult<()> {
+    require_storable(package_name)?;
     validate_filename(filename)?;
     let dir = package_dir(storage, tenant_id, package_name)?.join("-");
     fs::create_dir_all(&dir).await?;

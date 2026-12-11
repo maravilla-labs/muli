@@ -102,10 +102,16 @@ pub fn token_allows(token: &Option<axum::Extension<AuthenticatedToken>>, name: &
 /// scope can restrict (npm and Luat). `None` for a path that names no package
 /// (search, ping, identity), which the handlers filter themselves.
 fn scoped_package(path: &str) -> Option<String> {
-    let rest = path
-        .strip_prefix("/-/npm/")
-        .or_else(|| path.strip_prefix("/index/"))
-        .or_else(|| path.strip_prefix("/api/v1/packages/"))?;
+    let (rest, npm) = if let Some(r) = path.strip_prefix("/-/npm/") {
+        (r, true)
+    } else if let Some(r) = path
+        .strip_prefix("/index/")
+        .or_else(|| path.strip_prefix("/api/v1/packages/"))
+    {
+        (r, false)
+    } else {
+        return None;
+    };
     // Clients may encode the slash of a scoped name; compare the decoded form
     // so an encoded name cannot slip past a namespace entry.
     let rest = rest
@@ -114,11 +120,23 @@ fn scoped_package(path: &str) -> Option<String> {
         .replace("%40", "@");
     let mut segments = rest.split('/').filter(|s| !s.is_empty());
     let first = segments.next()?;
-    if first.starts_with('@') {
-        Some(format!("{first}/{}", segments.next().unwrap_or("")))
-    } else {
-        Some(first.to_string())
+    // Luat routes always name `@scope/name`. Any other `/index/...` or
+    // `/api/v1/packages/...` path belongs to another format (the Cargo index,
+    // crate downloads), which a scoped token may not use.
+    if !npm && !first.starts_with('@') {
+        return None;
     }
+    let name = if first.starts_with('@') {
+        format!("{first}/{}", segments.next().unwrap_or(""))
+    } else {
+        first.to_string()
+    };
+    // npm stores `@scope/name` as `scope__name`; a name containing `__` could
+    // name another namespace's directory, so a scoped token never reaches one.
+    if npm && name.contains("__") {
+        return Some(String::new());
+    }
+    Some(name)
 }
 
 /// Paths a scoped token may use without naming a package (search results are

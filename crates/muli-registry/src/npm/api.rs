@@ -76,6 +76,12 @@ async fn handle_publish(
     package: &str,
     body: &[u8],
 ) -> Response {
+    if !npm_storage::is_storable_package_name(package) {
+        return error_json(
+            StatusCode::BAD_REQUEST,
+            "package name must not contain \"__\"",
+        );
+    }
     // Parse publish request
     let publish_req: PublishRequest = match serde_json::from_slice(body) {
         Ok(r) => r,

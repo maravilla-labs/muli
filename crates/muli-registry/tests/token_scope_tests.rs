@@ -224,3 +224,68 @@ async fn scoped_token_is_refused_on_formats_that_cannot_honor_its_scope() {
     assert_eq!(get(&reg, ACME_SCOPED, "/api/v1/me").await.0, 200);
     assert_eq!(get(&reg, ACME_SCOPED, "/-/ping").await.0, 200);
 }
+
+#[tokio::test]
+async fn double_underscore_names_cannot_collide_across_namespaces() {
+    let reg = seeded().await;
+
+    // `@acme/x__y` and `@acme__x/y` would share the directory `@acme__x__y`.
+    // New names containing `__` are refused for every token, scoped or not.
+    // An unscoped token is refused by the handler (400), a scoped one already
+    // by the scope check (403).
+    for (token, expected) in [(UNBOUND, 400), (ACME_SCOPED, 403)] {
+        for name in ["@acme/x__y", "@acme__x/y", "acme__x"] {
+            let (status, _, _) = npm_publish(&reg, token, name).await;
+            assert_eq!(status, expected, "{name} must be refused");
+        }
+    }
+
+    // A scoped token never reaches a `__` name on a read either, so it cannot
+    // read another namespace's package stored under such a key.
+    for path in [
+        "/-/npm/@acme__x/y",
+        "/-/npm/@globex__y",
+        "/-/npm/@acme/x__y",
+        "/-/npm/acme__x",
+    ] {
+        let (status, _, _) = get(&reg, ACME_SCOPED, path).await;
+        assert_eq!(status, 403, "{path}");
+    }
+
+    // Ordinary names keep working for both token kinds.
+    let (status, _, _) = get(&reg, ACME_SCOPED, "/-/npm/@acme/x").await;
+    assert_eq!(status, 200);
+    let (status, _, _) = get(&reg, UNBOUND, "/-/npm/@globex/y").await;
+    assert_eq!(status, 200);
+}
+
+#[tokio::test]
+async fn index_paths_of_other_formats_are_refused_to_scoped_tokens() {
+    let reg = seeded().await;
+
+    // Not the Luat route shape (no `@scope` first): Cargo index and crate
+    // paths, which a scoped token cannot use.
+    for path in [
+        "/index/config.json",
+        "/index/ac/me/acme-lib",
+        "/index/acme-lib",
+        "/api/v1/packages/acme-lib",
+        "/api/v1/crates/acme-lib/1.0.0/download",
+    ] {
+        let (status, _, _) = get(&reg, ACME_SCOPED, path).await;
+        assert_eq!(status, 403, "{path}");
+        let (status, _, _) = get(&reg, PREFIX_SCOPED, path).await;
+        assert_eq!(status, 403, "{path} (prefix token)");
+    }
+
+    // The real Luat routes still honor the scope, and unscoped tokens are
+    // unchanged on every path.
+    let (status, _, _) = get(&reg, ACME_SCOPED, "/index/@acme/x").await;
+    assert_eq!(status, 200);
+    let (status, _, _) = get(&reg, ACME_SCOPED, "/index/@globex/y").await;
+    assert_eq!(status, 403);
+    let (status, _, _) = get(&reg, UNBOUND, "/index/@globex/y").await;
+    assert_eq!(status, 200);
+    let (status, _, _) = get(&reg, UNBOUND, "/index/config.json").await;
+    assert_ne!(status, 403);
+}
