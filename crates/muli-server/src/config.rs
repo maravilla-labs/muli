@@ -50,6 +50,9 @@ pub struct ServerConfig {
     /// refused. Off by default so callers written before the field existed keep
     /// working. Set via `MULI_PIPELINE_REQUIRE_REPO_ID`.
     pub pipeline_require_repo_id: bool,
+    /// Comma-separated tenant ids that `DeleteTenant` refuses to delete
+    /// (`MULI_PROTECTED_TENANTS`). Empty by default.
+    pub protected_tenants: String,
     /// Fallback read visibility for a tenant with no stored record:
     /// `private` (default) | `authenticated` | `public`. Per-tenant records
     /// (set by the control plane) override this. Unknown values fail closed to
@@ -152,6 +155,7 @@ impl std::fmt::Debug for ServerConfig {
                 &self.registry_tenant_per_handle,
             )
             .field("pipeline_require_repo_id", &self.pipeline_require_repo_id)
+            .field("protected_tenants", &self.protected_tenants)
             .field(
                 "release_require_release_id",
                 &self.release_require_release_id,
@@ -249,6 +253,7 @@ impl Default for ServerConfig {
             registry_domain: "localhost".to_string(),
             registry_tenant_per_handle: false,
             release_require_release_id: false,
+            protected_tenants: String::new(),
             pipeline_require_repo_id: false,
             registry_default_visibility: "private".to_string(),
             registry_root: None,
@@ -313,6 +318,16 @@ impl ServerConfig {
         fig = fig.merge(Env::prefixed("MULI_").lowercase(true));
 
         fig.extract().map_err(|e| anyhow::anyhow!("Config: {e}"))
+    }
+
+    /// The tenants `DeleteTenant` refuses to delete.
+    pub fn protected_tenant_ids(&self) -> Vec<String> {
+        self.protected_tenants
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .collect()
     }
 
     /// Returns the effective registry root path.

@@ -46,6 +46,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   mismatch is the same NotFound as a missing asset. New setting
   `MULI_RELEASE_REQUIRE_RELEASE_ID` (default `false`) refuses downloads that
   omit `release_id`.
+- `DeleteTenant` now needs `confirm` (new field 2 of `DeleteTenantRequest`) to
+  equal the tenant id, otherwise `INVALID_ARGUMENT`, and refuses tenants listed
+  in the new `MULI_PROTECTED_TENANTS` setting (comma-separated, empty by
+  default) with `FAILED_PRECONDITION`. Breaking for callers that do not send
+  `confirm`: DeleteTenant now destroys a tenant's data, so the extra field is
+  deliberate.
 - Scoped registry tokens: npm stores `@scope/name` as `scope__name`, so two
   names could share one directory (`@acme/x__y` and `@acme__x/y`). Publishing an
   npm package whose name contains `__` is now refused (400), and a scoped token

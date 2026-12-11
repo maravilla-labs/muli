@@ -59,7 +59,12 @@ message ListTenantsResponse { repeated Tenant tenants = 1; }
 //
 // Callers must send gRPC metadata `x-tenant-id: <id>` equal to `id`; a request
 // for any other tenant is refused with PERMISSION_DENIED.
-message DeleteTenantRequest { string id = 1; }
+message DeleteTenantRequest {
+  string id = 1;
+  // Must equal `id`. Deleting a tenant removes its files and data, so the
+  // caller has to say the id twice.
+  string confirm = 2;
+}
 message DeleteTenantResponse {}
 
 message SetTenantLimitsRequest {

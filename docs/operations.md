@@ -113,6 +113,7 @@ All env vars continue to work identically and always take highest priority.
 | `MULI_REGISTRY_MAX_BLOB_SIZE_MB` | Per-blob upload cap | `5120` (5 GiB) |
 | `MULI_REGISTRY_TLS_CERT_PATH` | PEM cert for registry TLS | *(none)* |
 | `MULI_REGISTRY_TLS_KEY_PATH` | PEM key for registry TLS | *(none)* |
+| `MULI_PROTECTED_TENANTS` | Comma-separated tenant ids that `DeleteTenant` refuses to delete (`FAILED_PRECONDITION`). `DeleteTenant` also requires `confirm` equal to the tenant id | *(none)* |
 | `MULI_RELEASE_REQUIRE_RELEASE_ID` | Refuse release asset downloads that omit `release_id` (the asset's repository is checked either way) | `false` |
 | `MULI_PIPELINE_REQUIRE_REPO_ID` | Refuse run-scoped pipeline requests (step logs, artifacts, cancel, retry) that omit `repo_id` (a named repository is checked either way) | `false` |
 | `MULI_REGISTRY_TENANT_PER_HANDLE` | A pipeline of an organization-owned repo publishes to the registry tenant named after the organization instead of the shared git tenant. **Recommended `true` for new installations** (`.env.example` sets it); the built-in default stays `false` so upgrades do not change where existing deployments publish | `false` |

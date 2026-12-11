@@ -155,6 +155,7 @@ pub(crate) async fn start_grpc(
             &config.effective_git_root(),
             &config.effective_registry_root(),
         ),
+        protected_tenants: config.protected_tenant_ids(),
     };
 
     let pipeline_service = PipelineServiceImpl {

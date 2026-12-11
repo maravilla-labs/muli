@@ -38,6 +38,8 @@ pub struct TenantServiceImpl {
     pub namespace_usage: Arc<NamespaceUsageMeter>,
     /// Filesystem locations purged when a tenant is deleted.
     pub data_roots: crate::tenant_purge::TenantDataRoots,
+    /// Tenants `DeleteTenant` refuses to delete (`MULI_PROTECTED_TENANTS`).
+    pub protected_tenants: Vec<String>,
 }
 
 fn tenant_to_proto(t: &Tenant) -> ProtoTenant {
@@ -186,6 +188,17 @@ impl TenantService for TenantServiceImpl {
         }
         if req.id != caller_tenant {
             return Err(Status::permission_denied("can only delete your own tenant"));
+        }
+        if req.confirm != req.id {
+            return Err(Status::invalid_argument(
+                "confirm must equal the id of the tenant to delete",
+            ));
+        }
+        if self.protected_tenants.contains(&req.id) {
+            return Err(Status::failed_precondition(format!(
+                "tenant {} is protected and cannot be deleted",
+                req.id
+            )));
         }
 
         // Purge everything the tenant holds, then the tenant record last, so a
@@ -493,6 +506,7 @@ mod tests {
                 &git_root,
                 &data.join("registry"),
             ),
+            protected_tenants: vec!["keep".to_string()],
         };
         Harness { svc, repos, dir }
     }
@@ -516,10 +530,96 @@ mod tests {
     }
 
     async fn delete(h: &Harness, id: &str, caller: &str) -> Result<(), Status> {
+        delete_confirmed(h, id, id, caller).await
+    }
+
+    async fn delete_confirmed(
+        h: &Harness,
+        id: &str,
+        confirm: &str,
+        caller: &str,
+    ) -> Result<(), Status> {
         h.svc
-            .delete_tenant(as_tenant(DeleteTenantRequest { id: id.into() }, caller))
+            .delete_tenant(as_tenant(
+                DeleteTenantRequest {
+                    id: id.into(),
+                    confirm: confirm.into(),
+                },
+                caller,
+            ))
             .await
             .map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn delete_tenant_needs_the_matching_confirmation_and_skips_protected_tenants() {
+        let h = harness().await;
+        create(&h, "acme").await;
+        create(&h, "other").await;
+        create(&h, "keep").await;
+        let data = h.dir.path().join("git/acme/data");
+        tokio::fs::create_dir_all(data.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(&data, b"x").await.unwrap();
+
+        // Missing, wrong (another existing tenant's id) and differently cased
+        // confirmations are refused and delete nothing.
+        for confirm in ["", "other", "ACME", "acme "] {
+            let err = delete_confirmed(&h, "acme", confirm, "acme")
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), tonic::Code::InvalidArgument, "{confirm:?}");
+        }
+        assert!(data.exists());
+        assert!(
+            h.svc
+                .tenant_store
+                .get_tenant("acme")
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        // A protected tenant is refused even with the right confirmation.
+        let err = delete_confirmed(&h, "keep", "keep", "keep")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+        assert!(
+            h.svc
+                .tenant_store
+                .get_tenant("keep")
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        // The tenant id is still the only caller allowed.
+        let err = delete_confirmed(&h, "acme", "acme", "other")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), tonic::Code::PermissionDenied);
+
+        // The right confirmation purges.
+        delete_confirmed(&h, "acme", "acme", "acme").await.unwrap();
+        assert!(!data.exists());
+        assert!(
+            h.svc
+                .tenant_store
+                .get_tenant("acme")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            h.svc
+                .tenant_store
+                .get_tenant("other")
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[tokio::test]
