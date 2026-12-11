@@ -85,6 +85,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   by itself after 60 seconds if the process dies, so every registry process
   refuses the writes; a lock store that cannot be read refuses writes with 503.
   Writes already in flight are drained per process only.
+  A move re-confirms its lock row before it removes each source package and
+  stops with `ABORTED`, leaving the source intact, when the row was lost or
+  could not be renewed for a whole lifetime.
 - `MULI_REGISTRY_TENANT_PER_HANDLE` is now recommended (and set in
   `.env.example`) for new installations: the registry isolates per tenant only,
   so an organization's CI publishes belong in the organization's own registry

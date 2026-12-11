@@ -215,6 +215,16 @@ pub async fn move_namespace(
                 pkg.format, pkg.name
             )));
         }
+        // The source is only removed while the namespace lock is still ours: if
+        // it was lost, another process may have written to the namespace since
+        // the copy was verified.
+        for held in &_locks {
+            if !held.still_held().await {
+                return Err(MoveError::Busy(
+                    "the namespace lock was lost; the source was left intact".into(),
+                ));
+            }
+        }
         let s = src.clone();
         blocking(move || remove_package(&s)).await?;
         prune_empty_parents(&src, &source_root).await;

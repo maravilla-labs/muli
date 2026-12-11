@@ -731,3 +731,66 @@ async fn an_unreadable_lock_store_refuses_writes_and_moves() {
     .unwrap_err();
     assert!(matches!(err, MoveError::Storage(_)), "{err}");
 }
+
+/// A store that grants locks but never keeps them: every renewal says the row
+/// is gone, as if it had expired and been taken over.
+#[derive(Debug, Default)]
+struct LosingLocks(muli_store::memory::MemoryNamespaceLockStore);
+
+#[async_trait::async_trait]
+impl muli_core::traits::NamespaceLockStore for LosingLocks {
+    async fn try_acquire(
+        &self,
+        lock: &muli_core::registry::namespace_lock::NamespaceLock,
+    ) -> muli_core::error::Result<bool> {
+        self.0.try_acquire(lock).await
+    }
+    async fn renew(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: chrono::DateTime<chrono::Utc>,
+    ) -> muli_core::error::Result<bool> {
+        Ok(false)
+    }
+    async fn release(&self, t: &str, n: &str, h: &str) -> muli_core::error::Result<()> {
+        self.0.release(t, n, h).await
+    }
+    async fn active(
+        &self,
+        t: &str,
+    ) -> muli_core::error::Result<Vec<muli_core::registry::namespace_lock::NamespaceLock>> {
+        self.0.active(t).await
+    }
+}
+
+#[tokio::test]
+async fn a_move_that_lost_its_lock_stops_and_leaves_the_source_intact() {
+    let _serial = SERIAL.lock().await;
+    let reg = seeded().await;
+    let source_before = snapshot(root(&reg), TENANT);
+
+    let err = move_namespace(
+        root(&reg),
+        TENANT,
+        TARGET,
+        "@acme",
+        false,
+        None,
+        Some(Arc::new(LosingLocks::default())),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, MoveError::Busy(_)), "{err}");
+
+    // Nothing was removed from the source (the target may hold verified copies,
+    // which a later complete run recognizes as already moved).
+    assert_eq!(snapshot(root(&reg), TENANT), source_before);
+
+    // With a healthy store the same move completes afterwards.
+    let done = move_namespace(root(&reg), TENANT, TARGET, "@acme", false, None, None)
+        .await
+        .unwrap();
+    assert!(!done.packages.is_empty());
+}

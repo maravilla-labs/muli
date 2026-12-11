@@ -17,8 +17,9 @@
 //! before the row appeared (the move's verification step catches a package
 //! that changed meanwhile).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Extension;
 use axum::http::StatusCode;
@@ -171,6 +172,14 @@ struct Remote {
     store: Arc<dyn NamespaceLockStore>,
     holder: String,
     renewer: tokio::task::JoinHandle<()>,
+    /// Set once the row is known to be gone (renewal said so, or no renewal
+    /// succeeded for a whole TTL, after which another process may hold it).
+    lost: Arc<AtomicBool>,
+    last_ok: Arc<Mutex<Instant>>,
+}
+
+fn mark_ok(last_ok: &Mutex<Instant>) {
+    *last_ok.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
 }
 
 impl std::fmt::Debug for MoveGuard {
@@ -184,6 +193,49 @@ impl std::fmt::Debug for MoveGuard {
 }
 
 impl MoveGuard {
+    /// Whether the move still holds its shared lock, confirmed with the store
+    /// right now. `false` means the row was lost, or it could not be renewed
+    /// for longer than its lifetime (so it may have expired and another
+    /// process may be writing): the move must stop before changing anything
+    /// else. Always `true` without a shared store.
+    pub async fn still_held(&self) -> bool {
+        let Some(remote) = &self.remote else {
+            return true;
+        };
+        if remote.lost.load(Ordering::SeqCst) {
+            return false;
+        }
+        let until = Utc::now() + chrono::Duration::from_std(LOCK_TTL).unwrap_or_default();
+        match remote
+            .store
+            .renew(&self.tenant, &self.bare, &remote.holder, until)
+            .await
+        {
+            Ok(true) => {
+                mark_ok(&remote.last_ok);
+                true
+            }
+            Ok(false) => {
+                remote.lost.store(true, Ordering::SeqCst);
+                false
+            }
+            Err(e) => {
+                warn!(error = %e, "failed to confirm the namespace lock row");
+                let age = remote
+                    .last_ok
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .elapsed();
+                if age >= LOCK_TTL {
+                    remote.lost.store(true, Ordering::SeqCst);
+                    false
+                } else {
+                    true
+                }
+            }
+        }
+    }
+
     /// Release the shared row now (also done, in the background, on drop).
     pub async fn release(mut self) {
         if let Some(remote) = self.remote.take() {
@@ -277,6 +329,8 @@ pub async fn begin_move(
             Ok(false) => return Err(LockError::AlreadyMoving),
             Err(e) => return Err(LockError::Store(e.to_string())),
         }
+        let lost = Arc::new(AtomicBool::new(false));
+        let last_ok = Arc::new(Mutex::new(Instant::now()));
         let renewer = {
             let (store, tenant, bare, holder) = (
                 store.clone(),
@@ -284,15 +338,25 @@ pub async fn begin_move(
                 bare.to_string(),
                 holder.clone(),
             );
+            let (lost, last_ok) = (lost.clone(), last_ok.clone());
             tokio::spawn(async move {
                 loop {
                     tokio::time::sleep(RENEW_EVERY).await;
                     let until =
                         Utc::now() + chrono::Duration::from_std(LOCK_TTL).unwrap_or_default();
                     match store.renew(&tenant, &bare, &holder, until).await {
-                        Ok(true) => {}
-                        Ok(false) => warn!(tenant, namespace = bare, "namespace lock row was lost"),
-                        Err(e) => warn!(error = %e, "failed to renew the namespace lock row"),
+                        Ok(true) => mark_ok(&last_ok),
+                        Ok(false) => {
+                            warn!(tenant, namespace = bare, "namespace lock row was lost");
+                            lost.store(true, Ordering::SeqCst);
+                        }
+                        Err(e) => {
+                            warn!(error = %e, "failed to renew the namespace lock row");
+                            let age = last_ok.lock().unwrap_or_else(|e| e.into_inner()).elapsed();
+                            if age >= LOCK_TTL {
+                                lost.store(true, Ordering::SeqCst);
+                            }
+                        }
                     }
                 }
             })
@@ -301,6 +365,8 @@ pub async fn begin_move(
             store,
             holder,
             renewer,
+            lost,
+            last_ok,
         });
     }
     let deadline = tokio::time::Instant::now() + wait;
