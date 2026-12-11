@@ -16,6 +16,7 @@ use muli_core::git::{
 };
 use muli_core::traits::{
     CollaboratorStore, GitTokenStore, OrgMemberStore, OrgStore, RepositoryStore, SshKeyStore,
+    UserStore,
 };
 
 use crate::hooks::PostPushHooks;
@@ -44,11 +45,22 @@ pub(super) struct SshSessionHandler {
     pub git_domain: Option<String>,
     pub public_url: Option<String>,
     pub post_push_hooks: PostPushHooks,
+    pub user_store: Option<Arc<dyn UserStore>>,
     pub authenticated_fingerprint: Option<String>,
     pub authenticated_user_id: Option<String>,
     /// The tenant_id from the SSH key record — tells us which tenant DB the key lives in.
     pub authenticated_key_tenant_id: Option<String>,
     pub processes: HashMap<ChannelId, ProcessHandle>,
+}
+
+impl SshSessionHandler {
+    /// Whether the user behind a key is suspended (false without a user store).
+    async fn user_suspended(&self, tenant_id: &str, user_id: &str) -> bool {
+        match &self.user_store {
+            Some(store) => muli_core::user::is_suspended(store.as_ref(), tenant_id, user_id).await,
+            None => false,
+        }
+    }
 }
 
 impl Handler for SshSessionHandler {
@@ -71,6 +83,12 @@ impl Handler for SshSessionHandler {
             Ok(Some(key)) => {
                 // Require user_id on the key
                 match key.user_id {
+                    // A suspended user's key is refused exactly like an
+                    // unknown key.
+                    Some(ref uid) if self.user_suspended(&key.tenant_id, uid).await => {
+                        tracing::info!(%fingerprint, "SSH key rejected");
+                        Ok(Auth::reject())
+                    }
                     Some(ref uid) => {
                         tracing::debug!(
                             %fingerprint,
@@ -134,6 +152,16 @@ impl Handler for SshSessionHandler {
                 return Ok(());
             }
         };
+
+        // 1b. A session outlives the key lookup: re-check the user on every
+        //     command, so a suspension also ends connections already open.
+        if let Some(tenant) = self.authenticated_key_tenant_id.as_deref()
+            && self.user_suspended(tenant, &user_id).await
+        {
+            tracing::info!("SSH command refused");
+            let _ = session.channel_failure(channel);
+            return Ok(());
+        }
 
         // 2. Parse git command
         let (git_cmd, path) = match parse_git_ssh_command(&command) {
@@ -356,6 +384,7 @@ impl Handler for SshSessionHandler {
                 old_refs,
                 repo_path: repo_path.clone(),
                 repo_size_before,
+                pusher_user_id: Some(user_id.clone()),
             })
         } else {
             None

@@ -17,6 +17,22 @@ pub trait UserStore: Send + Sync {
     /// Get a user by ID.
     async fn get_user(&self, user_id: &str) -> Result<Option<TenantUser>>;
 
+    /// Get a user by ID, only if it belongs to `tenant_id`. One tenant database
+    /// is consulted, unlike `get_user`, so authentication paths use this.
+    async fn get_user_in_tenant(
+        &self,
+        tenant_id: &str,
+        user_id: &str,
+    ) -> Result<Option<TenantUser>> {
+        Ok(self
+            .get_user(user_id)
+            .await?
+            .filter(|u| u.tenant_id == tenant_id))
+    }
+
+    /// Replace a stored user record (used to suspend and resume).
+    async fn update_user(&self, user: &TenantUser) -> Result<()>;
+
     /// Get a user by tenant + handle (unique within tenant).
     async fn get_user_by_handle(&self, tenant_id: &str, handle: &str)
     -> Result<Option<TenantUser>>;

@@ -226,6 +226,22 @@ impl PipelineRunStore for SqlitePipelineRunStore {
         Ok(total)
     }
 
+    async fn list_active(&self, tenant_id: &str) -> Result<Vec<PipelineRun>> {
+        let conn = self.factory.tenant_conn(tenant_id).await?;
+        conn.call(move |c| {
+            let mut stmt = c.prepare(
+                "SELECT full_json FROM pipeline_runs WHERE state IN ('Pending','Running')",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                let json: String = row.get(0)?;
+                from_json::<PipelineRun>(&json)
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+        .map_err(store_err)
+    }
+
     async fn count_active(&self, tenant_id: &str) -> Result<u64> {
         let conn = self.factory.tenant_conn(tenant_id).await?;
         conn.call(move |c| {

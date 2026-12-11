@@ -129,6 +129,8 @@ pub(crate) async fn start_grpc(
 
     let user_service = UserServiceImpl {
         user_store: stores.user_store,
+        pipeline_run_store: Some(stores.pipeline_run_store.clone()),
+        step_run_store: Some(stores.step_run_store.clone()),
     };
 
     let org_service = OrgServiceImpl {

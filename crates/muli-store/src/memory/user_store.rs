@@ -54,6 +54,16 @@ impl UserStore for MemoryUserStore {
         Ok(self.users.get(user_id).map(|e| e.value().clone()))
     }
 
+    async fn update_user(&self, user: &TenantUser) -> Result<()> {
+        match self.users.get_mut(&user.id) {
+            Some(mut entry) => {
+                *entry = user.clone();
+                Ok(())
+            }
+            None => Err(MuliError::Storage(format!("user {} not found", user.id))),
+        }
+    }
+
     async fn get_user_by_handle(
         &self,
         tenant_id: &str,

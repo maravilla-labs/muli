@@ -16,6 +16,22 @@ This document describes the current security posture and trust boundaries for Mu
 - Tenant scoping is enforced through `x-tenant-id` metadata and per-resource ownership checks.
 - Git/registry tokens are scoped per tenant and permission-checked (`pull` / `push` / `admin`).
 
+### Suspending a user
+
+`UserService.SuspendUser` / `ResumeUser` (admin API, idempotent) take a tenant
+user out of service without deleting anything. While suspended, every
+authentication as that user is refused: SSH keys, personal git tokens,
+registry tokens and HTTP basic auth. The refusal is the same response an
+unknown credential gets (401 over HTTP, a rejected key over SSH), so it does not
+reveal that the account exists; open SSH sessions are re-checked on every
+command. Keys, tokens, collaborator entries and owned repositories stay
+stored, so `ResumeUser` restores access exactly. Pending and running pipeline
+runs started by the user's pushes or triggered manually on their behalf are
+canceled, and no new run is admitted for them. `GetUser` and `ListUsers` report
+`suspended`, `suspended_at` and `suspended_reason`. Credentials that belong to
+no user (repository-scoped CI tokens, tenant-wide tokens without a `user_id`)
+are not affected.
+
 ## Transport Security
 
 - gRPC TLS is optional but strongly recommended in production (`MULI_TLS_CERT_PATH`, `MULI_TLS_KEY_PATH`).

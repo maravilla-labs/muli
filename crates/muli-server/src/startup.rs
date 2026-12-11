@@ -172,34 +172,37 @@ pub async fn run(config: ServerConfig) -> anyhow::Result<()> {
     let pipeline_trigger_impl: Option<Arc<crate::pipeline_trigger::PipelineTriggerImpl>> =
         if config.pipeline_enabled && config.git_enabled {
             info!("Pipeline triggering enabled");
-            Some(Arc::new(crate::pipeline_trigger::PipelineTriggerImpl::new(
-                git_storage.clone(),
-                stores.repo_store.clone(),
-                stores.pr_store.clone(),
-                stores.pipeline_store.clone(),
-                stores.pipeline_run_store.clone(),
-                stores.step_run_store.clone(),
-                stores.job_store.clone(),
-                pipeline_job_submitter.clone(),
-                Some(stores.tenant_limits_store.clone()),
-                stores.git_token_store.clone(),
-                stores.webhook_store.clone(),
-                config.git_allow_localhost_webhooks,
-                config.effective_git_base_url(),
-                stores.pipeline_secret_store.clone(),
-                stores.org_secret_store.clone(),
-                stores.org_store.clone(),
-                encryption_key,
-                stores.artifact_store.clone(),
-                stores.release_store.clone(),
-                Arc::new(crate::release_storage::ReleaseAssetStorage::new(
-                    std::path::Path::new(&config.data_dir),
-                )),
-                artifact_storage.clone(),
-                stores.registry_token_store.clone(),
-                config.registry_domain.clone(),
-                config.registry_tenant_per_handle,
-            )))
+            Some(Arc::new(
+                crate::pipeline_trigger::PipelineTriggerImpl::new(
+                    git_storage.clone(),
+                    stores.repo_store.clone(),
+                    stores.pr_store.clone(),
+                    stores.pipeline_store.clone(),
+                    stores.pipeline_run_store.clone(),
+                    stores.step_run_store.clone(),
+                    stores.job_store.clone(),
+                    pipeline_job_submitter.clone(),
+                    Some(stores.tenant_limits_store.clone()),
+                    stores.git_token_store.clone(),
+                    stores.webhook_store.clone(),
+                    config.git_allow_localhost_webhooks,
+                    config.effective_git_base_url(),
+                    stores.pipeline_secret_store.clone(),
+                    stores.org_secret_store.clone(),
+                    stores.org_store.clone(),
+                    encryption_key,
+                    stores.artifact_store.clone(),
+                    stores.release_store.clone(),
+                    Arc::new(crate::release_storage::ReleaseAssetStorage::new(
+                        std::path::Path::new(&config.data_dir),
+                    )),
+                    artifact_storage.clone(),
+                    stores.registry_token_store.clone(),
+                    config.registry_domain.clone(),
+                    config.registry_tenant_per_handle,
+                )
+                .with_user_store(stores.user_store.clone()),
+            ))
         } else {
             None
         };
@@ -230,6 +233,7 @@ pub async fn run(config: ServerConfig) -> anyhow::Result<()> {
         tenant_store: stores.tenant_store.clone(),
         repo_service: repo_service.clone(),
         quota_store: stores.tenant_quota_store.clone(),
+        user_store: stores.user_store.clone(),
     };
     if config.git_enabled {
         start_git_http(&config, &git_stores, &cancel).await?;
@@ -373,7 +377,8 @@ async fn start_registry(
         &config.registry_default_visibility,
     );
     let registry_auth = muli_registry::RegistryAuth::new(registry_token_store.clone())
-        .with_visibility(registry_visibility_store.clone(), default_visibility);
+        .with_visibility(registry_visibility_store.clone(), default_visibility)
+        .with_user_store(stores.user_store.clone());
     let registry_config = muli_registry::api::RegistryConfig {
         npm_enabled: config.npm_enabled,
         cargo_enabled: config.cargo_enabled,
@@ -463,6 +468,7 @@ pub(crate) struct GitStores {
     pub tenant_store: Arc<dyn muli_core::traits::TenantStore>,
     pub repo_service: Arc<muli_core::service::RepositoryService>,
     pub quota_store: Arc<dyn muli_core::traits::TenantQuotaStore>,
+    pub user_store: Arc<dyn muli_core::traits::UserStore>,
 }
 
 async fn start_git_http(
@@ -477,7 +483,8 @@ async fn start_git_http(
     let git_auth = muli_git::GitAuth::new(git.token_store.clone())
         .with_repo_store(git.repo_store.clone())
         .with_collaborator_store(git.collaborator_store.clone())
-        .with_org_stores(git.org_store.clone(), git.org_member_store.clone());
+        .with_org_stores(git.org_store.clone(), git.org_member_store.clone())
+        .with_user_store(git.user_store.clone());
     let lfs_storage: Option<Arc<dyn muli_git::lfs::storage::LfsStorage>> = {
         let git_root = config.effective_git_root();
         match muli_git::lfs::storage::filesystem::FilesystemLfsStorage::new(
@@ -644,6 +651,7 @@ async fn start_git_ssh(
         git_domain: Some(config.git_domain.clone()),
         public_url: config.git_public_url.clone(),
         post_push_hooks,
+        user_store: Some(git.user_store.clone()),
     };
 
     let ssh_addr = format!("0.0.0.0:{}", config.git_ssh_port);

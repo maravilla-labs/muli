@@ -233,39 +233,14 @@ impl PipelineServiceImpl {
             )));
         }
 
-        // Cancel all non-terminal steps
-        let steps = self
-            .step_store
-            .list_by_run(&caller_tenant, &req.run_id)
-            .await
-            .map_err(|e| Status::internal(format!("Failed to list steps: {e}")))?;
-
-        for step in &steps {
-            if !step.state.is_terminal() {
-                self.step_store
-                    .update_step_state(&caller_tenant, &step.id, DomainStepState::Cancelled)
-                    .await
-                    .map_err(|e| {
-                        Status::internal(format!("Failed to cancel step {}: {e}", step.step_name))
-                    })?;
-            }
-        }
-
-        // Cancel the run
-        run.state = DomainRunState::Cancelled;
-        run.finished_at = Some(Utc::now());
-        run.updated_at = Utc::now();
-
-        self.run_store
-            .update_run(&run)
-            .await
-            .map_err(|e| Status::internal(format!("Failed to update run: {e}")))?;
+        let cancelled_steps =
+            cancel_run_and_steps(&*self.run_store, &*self.step_store, &mut run).await?;
 
         info!(
             operation = "cancel_pipeline",
             tenant_id = %caller_tenant,
             run_id = %req.run_id,
-            cancelled_steps = steps.iter().filter(|s| !s.state.is_terminal()).count(),
+            cancelled_steps = cancelled_steps,
             "audit: pipeline run cancelled"
         );
 
@@ -635,4 +610,37 @@ mod retry_env_tests {
         let merged = merge_retry_env(&map(&[("RAISIN_KEY", "old-key")]), HashMap::new());
         assert_eq!(merged["RAISIN_KEY"], "old-key");
     }
+}
+
+/// Cancel a non-terminal run and every non-terminal step of it. Returns the
+/// number of steps cancelled.
+pub(crate) async fn cancel_run_and_steps(
+    run_store: &dyn muli_core::traits::PipelineRunStore,
+    step_store: &dyn muli_core::traits::StepRunStore,
+    run: &mut DomainRun,
+) -> Result<usize, Status> {
+    let steps = step_store
+        .list_by_run(&run.tenant_id, &run.id)
+        .await
+        .map_err(|e| Status::internal(format!("Failed to list steps: {e}")))?;
+
+    let mut cancelled = 0;
+    for step in steps.iter().filter(|s| !s.state.is_terminal()) {
+        step_store
+            .update_step_state(&run.tenant_id, &step.id, DomainStepState::Cancelled)
+            .await
+            .map_err(|e| {
+                Status::internal(format!("Failed to cancel step {}: {e}", step.step_name))
+            })?;
+        cancelled += 1;
+    }
+
+    run.state = DomainRunState::Cancelled;
+    run.finished_at = Some(Utc::now());
+    run.updated_at = Utc::now();
+    run_store
+        .update_run(run)
+        .await
+        .map_err(|e| Status::internal(format!("Failed to update run: {e}")))?;
+    Ok(cancelled)
 }

@@ -36,7 +36,7 @@ mod artifacts;
 mod conversions;
 mod helpers;
 mod logs;
-mod runs;
+pub(crate) mod runs;
 mod secrets;
 
 pub struct PipelineServiceImpl {

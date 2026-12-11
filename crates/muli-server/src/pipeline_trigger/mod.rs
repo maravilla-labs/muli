@@ -36,7 +36,7 @@ use muli_core::pipeline::PipelineTrigger;
 use muli_core::traits::{
     ArtifactStore, GitTokenStore, JobStore, OrgSecretStore, OrgStore, PipelineRunStore,
     PipelineSecretStore, PipelineStore, PullRequestStore, RegistryTokenStore, ReleaseStore,
-    RepositoryStore, StepRunStore, TenantLimitsStore,
+    RepositoryStore, StepRunStore, TenantLimitsStore, UserStore,
 };
 use muli_git::api::PipelineTriggerHook;
 use muli_git::hooks::webhook_http_client;
@@ -91,6 +91,8 @@ pub struct PipelineTriggerImpl {
     /// shared git tenant. Off by default; a repo publishes to its git tenant until
     /// this is enabled. See `registry_tenant.rs`.
     registry_tenant_per_handle: bool,
+    /// When set, runs acting for a suspended user are not admitted.
+    user_store: Option<Arc<dyn UserStore>>,
 }
 
 impl PipelineTriggerImpl {
@@ -148,6 +150,24 @@ impl PipelineTriggerImpl {
             registry_token_store,
             registry_base_domain,
             registry_tenant_per_handle,
+            user_store: None,
+        }
+    }
+
+    /// Refuse to start runs for suspended users.
+    pub fn with_user_store(mut self, store: Arc<dyn UserStore>) -> Self {
+        self.user_store = Some(store);
+        self
+    }
+
+    /// Whether `who` (a user id, handle or external id) names a suspended user
+    /// of the tenant. Unknown names are not suspended.
+    pub(crate) async fn actor_suspended(&self, tenant_id: &str, who: &str) -> bool {
+        match &self.user_store {
+            Some(store) => {
+                muli_core::user::is_named_user_suspended(store.as_ref(), tenant_id, who).await
+            }
+            None => false,
         }
     }
 
@@ -200,9 +220,18 @@ impl PipelineTriggerImpl {
         ref_name: &str,
         event: PipelineEvent,
         trigger: PipelineTrigger,
+        actor_user_id: Option<&str>,
     ) {
         // Phase 0-0b: admission control (rate limit + tenant enforcement).
         if !self.admission_allows(tenant_id, repo_id, ref_name).await {
+            return;
+        }
+        // A suspended user's push starts nothing (the push itself is refused at
+        // authentication; this covers one that was in flight).
+        if let Some(actor) = actor_user_id
+            && self.actor_suspended(tenant_id, actor).await
+        {
+            warn!(tenant_id = %tenant_id, repo_id = %repo_id, "pipeline trigger: actor is suspended");
             return;
         }
 
@@ -269,6 +298,7 @@ impl PipelineTriggerImpl {
                     &commit_message,
                     &commit_author,
                     HashMap::new(),
+                    actor_user_id,
                 )
                 .await
             else {
@@ -306,6 +336,19 @@ impl PipelineTriggerHook for PipelineTriggerImpl {
         old_sha: &str,
         new_sha: &str,
         ref_name: &str,
+    ) {
+        self.on_push_by(tenant_id, repo_id, old_sha, new_sha, ref_name, None)
+            .await;
+    }
+
+    async fn on_push_by(
+        &self,
+        tenant_id: &str,
+        repo_id: &str,
+        old_sha: &str,
+        new_sha: &str,
+        ref_name: &str,
+        pusher_user_id: Option<&str>,
     ) {
         let changed_paths = self
             .resolve_push_changed_paths(tenant_id, repo_id, old_sha, new_sha)
@@ -349,8 +392,16 @@ impl PipelineTriggerHook for PipelineTriggerImpl {
             changed_paths,
         };
 
-        self.trigger_pipeline(tenant_id, repo_id, new_sha, ref_name, event, trigger)
-            .await;
+        self.trigger_pipeline(
+            tenant_id,
+            repo_id,
+            new_sha,
+            ref_name,
+            event,
+            trigger,
+            pusher_user_id,
+        )
+        .await;
     }
 
     async fn on_pr_event(&self, tenant_id: &str, repo_id: &str, pr_number: u64, event: &str) {
@@ -445,6 +496,7 @@ impl PipelineTriggerHook for PipelineTriggerImpl {
             &ref_name,
             pipeline_event,
             trigger,
+            None,
         )
         .await;
     }

@@ -22,6 +22,21 @@ pub trait PipelineTriggerHook: Send + Sync {
         new_sha: &str,
         ref_name: &str,
     );
+    /// A push made by an authenticated user. Hooks that attribute runs to a
+    /// user override this; the default ignores the pusher.
+    async fn on_push_by(
+        &self,
+        tenant_id: &str,
+        repo_id: &str,
+        old_sha: &str,
+        new_sha: &str,
+        ref_name: &str,
+        pusher_user_id: Option<&str>,
+    ) {
+        let _ = pusher_user_id;
+        self.on_push(tenant_id, repo_id, old_sha, new_sha, ref_name)
+            .await;
+    }
     async fn on_pr_event(&self, tenant_id: &str, repo_id: &str, pr_number: u64, event: &str);
 }
 
@@ -57,6 +72,30 @@ impl PostPushHooks {
         repo_size_before: Option<u64>,
         repo_path: PathBuf,
     ) {
+        self.fire_as(
+            None,
+            tenant_id,
+            repo_id,
+            repo_name,
+            ref_updates,
+            repo_size_before,
+            repo_path,
+        );
+    }
+
+    /// Like [`fire`](Self::fire), naming the user whose push this is, so the
+    /// pipeline runs it triggers are attributed to that user.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fire_as(
+        &self,
+        pusher_user_id: Option<String>,
+        tenant_id: String,
+        repo_id: String,
+        repo_name: String,
+        ref_updates: Vec<RefUpdate>,
+        repo_size_before: Option<u64>,
+        repo_path: PathBuf,
+    ) {
         let zero_sha = "0".repeat(40);
 
         // 1. Pipeline triggers (spawn per non-deletion ref)
@@ -69,8 +108,11 @@ impl PostPushHooks {
                     let old_sha = update.old_sha.clone();
                     let new_sha = update.new_sha.clone();
                     let rn = update.ref_name.clone();
+                    let pusher = pusher_user_id.clone();
                     tokio::spawn(async move {
-                        trigger.on_push(&tid, &rid, &old_sha, &new_sha, &rn).await;
+                        trigger
+                            .on_push_by(&tid, &rid, &old_sha, &new_sha, &rn, pusher.as_deref())
+                            .await;
                     });
                 }
             }

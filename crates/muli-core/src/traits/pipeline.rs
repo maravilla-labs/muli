@@ -55,6 +55,8 @@ pub trait PipelineRunStore: Send + Sync {
     async fn delete_old_runs(&self, before: chrono::DateTime<chrono::Utc>) -> Result<u64>;
     /// Count active (non-terminal) pipeline runs for a tenant.
     async fn count_active(&self, tenant_id: &str) -> Result<u64>;
+    /// List the active (pending or running) runs of a tenant.
+    async fn list_active(&self, tenant_id: &str) -> Result<Vec<PipelineRun>>;
 }
 
 /// Storage for step run records.

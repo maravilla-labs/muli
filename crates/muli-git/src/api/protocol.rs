@@ -78,6 +78,7 @@ pub async fn upload_pack(
 pub async fn receive_pack(
     State(state): State<Arc<GitState>>,
     Extension(tenant): Extension<TenantContext>,
+    pusher: Option<Extension<crate::auth::AuthenticatedUser>>,
     TargetRepo(target): TargetRepo,
     Path((_namespace, _raw_repo)): Path<(String, String)>,
     request: axum::extract::Request,
@@ -124,7 +125,8 @@ pub async fn receive_pack(
     if response.status().is_success() {
         let new_refs = read_refs(&path).await;
         let ref_updates = compute_ref_updates(&old_refs, &new_refs);
-        state.post_push_hooks.fire(
+        state.post_push_hooks.fire_as(
+            pusher.map(|Extension(u)| u.user_id),
             tenant.tenant_id.clone(),
             repo.id.clone(),
             repo.name.clone(),

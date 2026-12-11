@@ -99,7 +99,8 @@ pub(super) async fn spawn_git_process(
                 tokio::spawn(async move {
                     let new_refs = read_refs(&snap.repo_path).await;
                     let ref_updates = compute_ref_updates(&snap.old_refs, &new_refs);
-                    snap.hooks.fire(
+                    snap.hooks.fire_as(
+                        snap.pusher_user_id,
                         snap.tenant_id,
                         snap.repo_id,
                         snap.repo_name,

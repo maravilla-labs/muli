@@ -44,6 +44,29 @@ impl UserStore for MongoUserStore {
             .map_err(|e| MuliError::Storage(format!("Failed to get user: {e}")))
     }
 
+    async fn get_user_in_tenant(
+        &self,
+        tenant_id: &str,
+        user_id: &str,
+    ) -> Result<Option<TenantUser>> {
+        self.collection
+            .find_one(doc! { "id": user_id, "tenant_id": tenant_id })
+            .await
+            .map_err(|e| MuliError::Storage(format!("Failed to get user: {e}")))
+    }
+
+    async fn update_user(&self, user: &TenantUser) -> Result<()> {
+        let result = self
+            .collection
+            .replace_one(doc! { "id": &user.id }, user)
+            .await
+            .map_err(|e| MuliError::Storage(format!("Failed to update user: {e}")))?;
+        if result.matched_count == 0 {
+            return Err(MuliError::Storage(format!("user {} not found", user.id)));
+        }
+        Ok(())
+    }
+
     async fn get_user_by_handle(
         &self,
         tenant_id: &str,

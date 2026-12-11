@@ -69,6 +69,47 @@ impl UserStore for SqliteUserStore {
         Ok(None)
     }
 
+    async fn get_user_in_tenant(
+        &self,
+        tenant_id: &str,
+        user_id: &str,
+    ) -> Result<Option<TenantUser>> {
+        let conn = self.factory.tenant_conn(tenant_id).await?;
+        let uid = user_id.to_string();
+        conn.call(move |c| {
+            let mut stmt = c.prepare("SELECT full_json FROM tenant_users WHERE id = ?1")?;
+            let mut rows = stmt.query(rusqlite::params![uid])?;
+            if let Some(row) = rows.next()? {
+                let json: String = row.get(0)?;
+                Ok(Some(from_json(&json)?))
+            } else {
+                Ok(None)
+            }
+        })
+        .await
+        .map_err(store_err)
+    }
+
+    async fn update_user(&self, user: &TenantUser) -> Result<()> {
+        let conn = self.factory.tenant_conn(&user.tenant_id).await?;
+        let user = user.clone();
+        let rows = conn
+            .call(move |c| {
+                let json = serde_json::to_string(&user)
+                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+                Ok(c.execute(
+                    "UPDATE tenant_users SET full_json = ?2 WHERE id = ?1",
+                    rusqlite::params![user.id, json],
+                )?)
+            })
+            .await
+            .map_err(store_err)?;
+        if rows == 0 {
+            return Err(MuliError::Storage("user not found".to_string()));
+        }
+        Ok(())
+    }
+
     async fn get_user_by_handle(
         &self,
         tenant_id: &str,

@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use muli_core::traits::{
     CollaboratorStore, GitTokenStore, OrgMemberStore, OrgStore, RepositoryStore, SshKeyStore,
+    UserStore,
 };
 
 use crate::hooks::PostPushHooks;
@@ -50,6 +51,8 @@ pub struct SshServer {
     pub public_url: Option<String>,
     /// Shared post-push hook infrastructure (pipelines, webhooks, cache invalidation).
     pub post_push_hooks: PostPushHooks,
+    /// When set, keys of a suspended user are refused like unknown keys.
+    pub user_store: Option<Arc<dyn UserStore>>,
 }
 
 impl SshServer {
@@ -103,6 +106,7 @@ impl SshServer {
                         git_domain: self.git_domain.clone(),
                         public_url: self.public_url.clone(),
                         post_push_hooks: self.post_push_hooks.clone(),
+                        user_store: self.user_store.clone(),
                         authenticated_fingerprint: None,
                         authenticated_user_id: None,
                         authenticated_key_tenant_id: None,

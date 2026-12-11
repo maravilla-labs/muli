@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 use muli_core::git::{GitPermission, GitToken};
 use muli_core::traits::{
     CollaboratorStore, GitTokenStore, LfsObjectStore, OrgMemberStore, OrgStore, SshKeyStore,
+    UserStore,
 };
 use muli_git::auth::{hash_token, token_prefix};
 
@@ -20,7 +21,8 @@ use muli_git::storage::FilesystemStorage;
 use muli_git::tenant::TenantConfig;
 use muli_git::{GitAuth, GitRouterConfig, SshServer, git_router};
 use muli_store::memory::{
-    MemoryCollaboratorStore, MemoryOrgMemberStore, MemoryOrgStore, MemoryWebhookStore,
+    MemoryCollaboratorStore, MemoryOrgMemberStore, MemoryOrgStore, MemoryUserStore,
+    MemoryWebhookStore,
 };
 use muli_store::sqlite::{
     SqliteGitTokenStore, SqliteLfsObjectStore, SqlitePrCommentStore, SqlitePullRequestStore,
@@ -322,6 +324,7 @@ pub struct TestServerWithSsh {
     pub http: TestServer,
     pub ssh_addr: SocketAddr,
     pub collaborator_store: Arc<dyn CollaboratorStore>,
+    pub user_store: Arc<dyn UserStore>,
 }
 
 pub async fn start_server_with_ssh() -> TestServerWithSsh {
@@ -344,6 +347,7 @@ pub async fn start_server_with_ssh() -> TestServerWithSsh {
     let org_store: Arc<dyn OrgStore> = Arc::new(MemoryOrgStore::new());
     let org_member_store: Arc<dyn OrgMemberStore> = Arc::new(MemoryOrgMemberStore::new());
     let collaborator_store: Arc<dyn CollaboratorStore> = Arc::new(MemoryCollaboratorStore::new());
+    let user_store: Arc<dyn UserStore> = Arc::new(MemoryUserStore::new());
 
     let post_push_hooks = muli_git::hooks::PostPushHooks {
         pipeline_trigger: None,
@@ -369,6 +373,7 @@ pub async fn start_server_with_ssh() -> TestServerWithSsh {
         git_domain: Some("localhost".to_string()),
         public_url: None,
         post_push_hooks,
+        user_store: Some(user_store.clone()),
     };
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -384,6 +389,7 @@ pub async fn start_server_with_ssh() -> TestServerWithSsh {
         http: srv,
         ssh_addr,
         collaborator_store,
+        user_store,
     }
 }
 
@@ -396,6 +402,7 @@ pub async fn start_server_with_ssh() -> TestServerWithSsh {
 pub struct TestServerWithAcl {
     pub http: TestServer,
     pub collaborator_store: Arc<dyn CollaboratorStore>,
+    pub user_store: Arc<dyn UserStore>,
 }
 
 /// Start an HTTP server with per-repo ACL enforcement in GitAuth.
@@ -477,9 +484,11 @@ async fn start_server_with_acl_inner(anonymous_pull: bool) -> TestServerWithAcl 
     let ssh_key_store: Arc<dyn SshKeyStore> = Arc::new(SqliteSshKeyStore::new(factory.clone()));
     let collaborator_store: Arc<dyn CollaboratorStore> = Arc::new(MemoryCollaboratorStore::new());
 
+    let user_store: Arc<dyn UserStore> = Arc::new(MemoryUserStore::new());
     let git_auth = GitAuth::new(token_store.clone())
         .with_repo_store(repo_store.clone())
         .with_collaborator_store(collaborator_store.clone())
+        .with_user_store(user_store.clone())
         .with_anonymous_pull(anonymous_pull);
 
     let tenant_config = TenantConfig::new("localhost").with_default_tenant(TENANT);
@@ -552,6 +561,7 @@ async fn start_server_with_acl_inner(anonymous_pull: bool) -> TestServerWithAcl 
     TestServerWithAcl {
         http,
         collaborator_store,
+        user_store,
     }
 }
 

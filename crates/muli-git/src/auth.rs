@@ -21,7 +21,7 @@ use muli_core::git::{
     GitPermission, HasPermissions, RepoAccessVerdict, check_repo_access_with_org_lookup,
 };
 use muli_core::traits::{
-    CollaboratorStore, GitTokenStore, OrgMemberStore, OrgStore, RepositoryStore,
+    CollaboratorStore, GitTokenStore, OrgMemberStore, OrgStore, RepositoryStore, UserStore,
 };
 
 use crate::repo_target::{self, RepoPathKind, RepoTarget};
@@ -43,6 +43,9 @@ pub struct GitAuth {
     pub collaborator_store: Option<Arc<dyn CollaboratorStore>>,
     pub org_store: Option<Arc<dyn OrgStore>>,
     pub org_member_store: Option<Arc<dyn OrgMemberStore>>,
+    /// When set, a token bound to a suspended user is refused like an invalid
+    /// token.
+    pub user_store: Option<Arc<dyn UserStore>>,
     pub anonymous_pull: bool,
 }
 
@@ -54,7 +57,24 @@ impl GitAuth {
             collaborator_store: None,
             org_store: None,
             org_member_store: None,
+            user_store: None,
             anonymous_pull: false,
+        }
+    }
+
+    /// Refuse tokens whose user is suspended (see `muli_core::user::is_suspended`).
+    pub fn with_user_store(mut self, store: Arc<dyn UserStore>) -> Self {
+        self.user_store = Some(store);
+        self
+    }
+
+    /// Whether `token` is bound to a suspended user of its tenant.
+    async fn token_user_suspended(&self, token: &muli_core::git::GitToken) -> bool {
+        match (&self.user_store, token.user_id.as_deref()) {
+            (Some(store), Some(uid)) if !uid.is_empty() => {
+                muli_core::user::is_suspended(store.as_ref(), &token.tenant_id, uid).await
+            }
+            _ => false,
         }
     }
 
@@ -192,7 +212,12 @@ pub async fn auth_middleware(mut request: Request, next: Next) -> Response {
                 let tenant_ok = tenant_ctx
                     .as_ref()
                     .is_none_or(|ctx| ctx.tenant_id == t.tenant_id);
-                if valid && t.is_valid() && tenant_ok && t.has_permission(required) {
+                if valid
+                    && t.is_valid()
+                    && tenant_ok
+                    && t.has_permission(required)
+                    && !auth.token_user_suspended(&t).await
+                {
                     Some(t)
                 } else {
                     None
@@ -238,6 +263,12 @@ pub async fn auth_middleware(mut request: Request, next: Next) -> Response {
 
         // Check token validity (expiration and revocation)
         if !token.is_valid() {
+            return unauthorized_response();
+        }
+
+        // A suspended user's tokens are refused exactly like unknown ones, so
+        // the response does not reveal that the account exists.
+        if auth.token_user_suspended(&token).await {
             return unauthorized_response();
         }
 

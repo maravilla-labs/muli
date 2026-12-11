@@ -25,6 +25,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   an owner now applies only to a user owner: an organization owner id names the
   organization and grants no user implicit access (organization members keep
   their role-based access, collaborators are unchanged).
+- New admin RPCs `UserService.SuspendUser(tenant_id, user_id, reason)` and
+  `ResumeUser(tenant_id, user_id)`, both idempotent. While a user is
+  suspended every authentication as that user is refused (SSH keys, git and
+  registry tokens, HTTP basic auth) with the response an unknown credential
+  gets, so the account's existence is not revealed; open SSH sessions are
+  re-checked on each command. Keys, tokens, collaborator entries and owned
+  repositories stay stored, so resuming restores access exactly. The user's
+  pending and running pipeline runs (started by their pushes or triggered
+  manually for them) are canceled and no new run is admitted for them. `TenantUser`
+  gains `suspended`, `suspended_at` and `suspended_reason` (new fields; stored
+  users without them load as active). `PipelineRun` gains `actor_user_id`, the
+  pusher of a push-triggered run.
 
 ## [0.5.6] - 2026-11-17
 

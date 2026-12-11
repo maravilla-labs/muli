@@ -16,6 +16,7 @@
 //! - `lfs_binding_tests`     — LFS objects belong to repositories (no cross-repo reads)
 //! - `repo_path_tests`       — auth and serving resolve the same repository (tricky paths)
 //! - `ssh_tests`             — SSH clone and push
+//! - `suspension_tests`      — suspended users are refused on HTTP and SSH
 
 #[path = "e2e/acl_tests.rs"]
 mod acl_tests;
@@ -45,3 +46,5 @@ mod pr_lifecycle_tests;
 mod repo_path_tests;
 #[path = "e2e/ssh_tests.rs"]
 mod ssh_tests;
+#[path = "e2e/suspension_tests.rs"]
+mod suspension_tests;

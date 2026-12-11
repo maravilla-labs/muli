@@ -299,6 +299,7 @@ pub fn remove_blob_from_tree(
 /// the post-push hooks (pipelines, webhooks, cache, quota).
 pub async fn create_or_update_file(
     Extension(tenant): Extension<TenantContext>,
+    pusher: Option<Extension<crate::auth::AuthenticatedUser>>,
     State(state): State<Arc<GitState>>,
     TargetRepo(target): TargetRepo,
     Path((_namespace, _repo_name, file_path)): Path<(String, String, String)>,
@@ -370,7 +371,8 @@ pub async fn create_or_update_file(
     match result {
         Ok(Ok((path, update))) => {
             let sha = update.new_sha.clone();
-            state.post_push_hooks.fire(
+            state.post_push_hooks.fire_as(
+                pusher.map(|Extension(u)| u.user_id),
                 tenant.tenant_id.clone(),
                 repo.id,
                 repo.name.clone(),
@@ -402,6 +404,7 @@ pub async fn create_or_update_file(
 /// commit fires the post-push hooks (pipelines, webhooks, cache, quota).
 pub async fn create_files_batch(
     Extension(tenant): Extension<TenantContext>,
+    pusher: Option<Extension<crate::auth::AuthenticatedUser>>,
     State(state): State<Arc<GitState>>,
     TargetRepo(target): TargetRepo,
     Path((_namespace, _repo_name)): Path<(String, String)>,
@@ -516,7 +519,8 @@ pub async fn create_files_batch(
     match result {
         Ok(Ok((count, update))) => {
             let sha = update.new_sha.clone();
-            state.post_push_hooks.fire(
+            state.post_push_hooks.fire_as(
+                pusher.map(|Extension(u)| u.user_id),
                 tenant.tenant_id.clone(),
                 repo.id,
                 repo.name.clone(),

@@ -13,6 +13,18 @@ service UserService {
   rpc GetUser(GetUserRequest) returns (TenantUser);
   rpc DeleteUser(DeleteUserRequest) returns (DeleteUserResponse);
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+
+  // Suspend a user: every authentication as that user is refused (SSH keys,
+  // git and registry tokens, HTTP basic auth) with the same error as an
+  // unknown credential. Keys, tokens, collaborator entries and owned
+  // repositories stay stored, so ResumeUser restores access exactly. Pipeline
+  // runs of the user that are pending or running are canceled and no new run
+  // is admitted for the user. Idempotent: suspending a suspended user changes
+  // nothing and keeps its original suspended_at and reason.
+  rpc SuspendUser(SuspendUserRequest) returns (TenantUser);
+
+  // Lift a suspension. Idempotent.
+  rpc ResumeUser(ResumeUserRequest) returns (TenantUser);
 }
 
 // A user identity within a tenant.
@@ -25,6 +37,12 @@ message TenantUser {
   string external_id = 4;
   string email = 5;
   Timestamp created_at = 6;
+  // True while the user is suspended (see SuspendUser).
+  bool suspended = 7;
+  // When the user was suspended; unset while active.
+  Timestamp suspended_at = 8;
+  // The reason given to SuspendUser.
+  string suspended_reason = 9;
 }
 
 message CreateUserRequest {
@@ -53,3 +71,14 @@ message ListUsersResponse {
 }
 
 message DeleteUserResponse {}
+
+message SuspendUserRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+  string reason = 3;
+}
+
+message ResumeUserRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+}

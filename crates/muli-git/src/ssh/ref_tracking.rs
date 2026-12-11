@@ -19,6 +19,8 @@ pub(super) struct SshPrePushSnapshot {
     pub repo_path: PathBuf,
     /// Repo directory size before push, for quota delta calculation.
     pub repo_size_before: Option<u64>,
+    /// The user who authenticated the push (runs it triggers are attributed to them).
+    pub pusher_user_id: Option<String>,
 }
 
 /// Read all refs from a bare git repository.

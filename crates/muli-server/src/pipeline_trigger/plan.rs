@@ -214,6 +214,7 @@ impl PipelineTriggerImpl {
         commit_message: &str,
         commit_author: &str,
         caller_env: HashMap<String, String>,
+        actor_user_id: Option<&str>,
     ) -> Option<PipelineRun> {
         let run_number = match self
             .run_store
@@ -240,6 +241,7 @@ impl PipelineTriggerImpl {
         run.commit_message = commit_message.to_string();
         run.commit_author = commit_author.to_string();
         run.webhook_data = pipeline_def.webhook.clone();
+        run.actor_user_id = actor_user_id.filter(|a| !a.is_empty()).map(str::to_string);
         run.triggered_by = match trigger {
             PipelineTrigger::Manual { triggered_by } => triggered_by.clone(),
             _ => tenant_id.to_string(),

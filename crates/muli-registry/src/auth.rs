@@ -16,7 +16,7 @@ use muli_core::token_hash;
 use tracing::{debug, warn};
 
 use muli_core::registry::model::{RegistryPermission, RegistryToken, RegistryVisibilityLevel};
-use muli_core::traits::{RegistryTokenStore, RegistryVisibilityStore};
+use muli_core::traits::{RegistryTokenStore, RegistryVisibilityStore, UserStore};
 
 use crate::metrics::RegistryMetrics;
 use crate::tenant::TenantContext;
@@ -32,6 +32,9 @@ pub struct RegistryAuth {
     pub visibility_store: Option<Arc<dyn RegistryVisibilityStore>>,
     /// Fallback visibility when a tenant has no record (default `Private`).
     pub default_visibility: RegistryVisibilityLevel,
+    /// When set, a token bound to a suspended user is refused like an unknown
+    /// token.
+    pub user_store: Option<Arc<dyn UserStore>>,
 }
 
 impl RegistryAuth {
@@ -42,6 +45,23 @@ impl RegistryAuth {
             token_store,
             visibility_store: None,
             default_visibility: RegistryVisibilityLevel::Private,
+            user_store: None,
+        }
+    }
+
+    /// Refuse tokens whose user is suspended (see `muli_core::user::is_suspended`).
+    pub fn with_user_store(mut self, store: Arc<dyn UserStore>) -> Self {
+        self.user_store = Some(store);
+        self
+    }
+
+    /// Whether `token` is bound to a suspended user of its tenant.
+    async fn token_user_suspended(&self, token: &RegistryToken) -> bool {
+        match (&self.user_store, token.user_id.as_deref()) {
+            (Some(store), Some(uid)) if !uid.is_empty() => {
+                muli_core::user::is_suspended(store.as_ref(), &token.tenant_id, uid).await
+            }
+            _ => false,
         }
     }
 
@@ -202,6 +222,16 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
             metrics.record_auth_failure(tenant_id, reason);
         }
         return unauthorized_response(reason, luat);
+    }
+
+    // A suspended user's tokens are refused exactly like unknown ones, so the
+    // response does not reveal that the account exists.
+    if auth.token_user_suspended(&token).await {
+        warn!(tenant_id, "auth: token refused");
+        if let Some(metrics) = &metrics {
+            metrics.record_auth_failure(tenant_id, "invalid_token");
+        }
+        return unauthorized_response("token_not_found", luat);
     }
 
     // Verify tenant_id matches

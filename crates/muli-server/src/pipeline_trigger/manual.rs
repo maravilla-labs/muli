@@ -32,6 +32,8 @@ pub enum ManualTriggerError {
     NoManualPipeline(String),
     /// Admission control refused the trigger (rate limit, tenant limits).
     RateLimited(String),
+    /// The user the run would act for may not start runs.
+    Refused(String),
     /// A store or git failure.
     Internal(String),
 }
@@ -42,6 +44,7 @@ impl std::fmt::Display for ManualTriggerError {
             Self::NotFound(m)
             | Self::NoManualPipeline(m)
             | Self::RateLimited(m)
+            | Self::Refused(m)
             | Self::Internal(m) => f.write_str(m),
         }
     }
@@ -110,6 +113,17 @@ impl PipelineTriggerImpl {
             return Err(ManualTriggerError::RateLimited(
                 "pipeline trigger refused: too many triggers for this ref, or a tenant limit was reached"
                     .to_string(),
+            ));
+        }
+
+        // 2b. A suspended user's runs are not admitted.
+        // `triggered_by` defaults to the tenant id when the caller names nobody.
+        let actor = (triggered_by != tenant_id).then_some(triggered_by);
+        if let Some(actor) = actor
+            && self.actor_suspended(tenant_id, actor).await
+        {
+            return Err(ManualTriggerError::Refused(
+                "pipeline trigger refused".to_string(),
             ));
         }
 
@@ -182,6 +196,7 @@ impl PipelineTriggerImpl {
                 &commit_message,
                 &commit_author,
                 caller_env,
+                actor,
             )
             .await
             .ok_or_else(|| {
@@ -254,6 +269,7 @@ impl From<ManualTriggerError> for tonic::Status {
             ManualTriggerError::NotFound(m) => tonic::Status::not_found(m),
             ManualTriggerError::NoManualPipeline(m) => tonic::Status::failed_precondition(m),
             ManualTriggerError::RateLimited(m) => tonic::Status::resource_exhausted(m),
+            ManualTriggerError::Refused(m) => tonic::Status::permission_denied(m),
             ManualTriggerError::Internal(m) => {
                 error!(error = %m, "manual pipeline trigger failed");
                 tonic::Status::internal(m)

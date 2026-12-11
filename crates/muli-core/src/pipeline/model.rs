@@ -80,6 +80,12 @@ pub struct PipelineRun {
     pub commit_author: String,
     #[serde(default)]
     pub triggered_by: String,
+    /// Id of the tenant user the run acts for (the pusher of a push-triggered
+    /// run). `None` when the run has no user: schedules, retries of such runs,
+    /// pushes by credentials without a user, and runs created before this
+    /// field existed.
+    #[serde(default)]
+    pub actor_user_id: Option<String>,
     pub ref_name: String,
     pub trigger: PipelineTrigger,
     pub state: PipelineRunState,
@@ -121,6 +127,7 @@ impl PipelineRun {
             commit_message: String::new(),
             commit_author: String::new(),
             triggered_by: String::new(),
+            actor_user_id: None,
             ref_name,
             trigger,
             state: PipelineRunState::Pending,

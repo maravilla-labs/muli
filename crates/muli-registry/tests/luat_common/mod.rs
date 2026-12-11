@@ -52,6 +52,7 @@ pub const NAMESAKE: &str = "namesake-luat-token-0006";
 
 pub struct LuatRegistry {
     pub router: axum::Router,
+    pub users: Arc<MemoryUserStore>,
     pub _tmp: TempDir,
 }
 
@@ -138,8 +139,9 @@ impl LuatRegistry {
 
         let visibility = Arc::new(MemoryRegistryVisibilityStore::new());
         visibility.set_visibility(TENANT, level).await.unwrap();
-        let auth =
-            RegistryAuth::new(tokens).with_visibility(visibility, RegistryVisibilityLevel::Private);
+        let auth = RegistryAuth::new(tokens)
+            .with_visibility(visibility, RegistryVisibilityLevel::Private)
+            .with_user_store(users.clone());
 
         let router = registry_router(
             storage,
@@ -151,13 +153,17 @@ impl LuatRegistry {
                 cargo_enabled: true,
                 maven_enabled: true,
                 luat: Some(LuatConfig {
-                    user_store: users,
+                    user_store: users.clone(),
                     org_store: orgs,
                     org_member_store: members,
                 }),
             },
         );
-        Self { router, _tmp: tmp }
+        Self {
+            router,
+            users,
+            _tmp: tmp,
+        }
     }
 
     /// A request to the luat tenant, with a bearer token when given.
