@@ -84,6 +84,28 @@ impl Redactor {
         )
     }
 
+    /// Mask every secret in `text` except those that overlap its first `skip`
+    /// bytes: a mask for those was already emitted (see
+    /// [`RedactStream::idle_flush`]) and the bytes before `skip` are dropped.
+    fn redact_after<'a>(&self, text: &'a str, skip: usize) -> Cow<'a, str> {
+        if skip == 0 {
+            return self.redact(text);
+        }
+        let mut out = String::new();
+        let mut cursor = skip.min(text.len());
+        for m in self.matcher.find_iter(text) {
+            if m.start() < skip {
+                cursor = cursor.max(m.end().min(text.len()));
+                continue;
+            }
+            out.push_str(&text[cursor..m.start()]);
+            out.push_str(MASK);
+            cursor = m.end();
+        }
+        out.push_str(&text[cursor.max(skip.min(text.len()))..]);
+        Cow::Owned(out)
+    }
+
     /// Mask every secret in `text`.
     pub fn redact<'a>(&self, text: &'a str) -> Cow<'a, str> {
         if !self.matcher.is_match(text) {
@@ -110,6 +132,7 @@ impl Redactor {
         RedactStream {
             redactor: self.clone(),
             pending: String::new(),
+            masked: 0,
         }
     }
 }
@@ -119,6 +142,9 @@ impl Redactor {
 pub struct RedactStream {
     redactor: Arc<Redactor>,
     pending: String,
+    /// Leading bytes of `pending` whose mask was already emitted by
+    /// [`idle_flush`](Self::idle_flush); they are never emitted again.
+    masked: usize,
 }
 
 impl RedactStream {
@@ -127,14 +153,18 @@ impl RedactStream {
     pub fn push(&mut self, chunk: &str) -> String {
         let mut buf = std::mem::take(&mut self.pending);
         buf.push_str(chunk);
+        let masked = std::mem::take(&mut self.masked);
 
-        // Text up to the last full match is settled.
-        let settled = self
-            .redactor
-            .matcher
-            .find_iter(&buf)
-            .last()
-            .map_or(0, |m| m.end());
+        // Text up to the last full match is settled, unless that match is
+        // itself the start of a longer secret: then the whole candidate waits
+        // for the next chunk to decide between the short and the long one.
+        let settled = self.redactor.matcher.find_iter(&buf).last().map_or(0, |m| {
+            if self.redactor.starts_a_pattern(&buf[m.start()..]) {
+                m.start()
+            } else {
+                m.end()
+            }
+        });
         // Hold the longest suffix that could still grow into a secret.
         let window_start = buf.len().saturating_sub(self.redactor.max_len);
         let mut cut = buf.len();
@@ -147,21 +177,46 @@ impl RedactStream {
                 break;
             }
         }
-        let emit = self.redactor.redact(&buf[..cut]).into_owned();
+        let emit = if cut <= masked {
+            // Everything before the cut was already emitted as a mask.
+            String::new()
+        } else {
+            self.redactor.redact_after(&buf[..cut], masked).into_owned()
+        };
+        self.masked = masked.saturating_sub(cut);
         self.pending = buf[cut..].to_string();
         emit
     }
 
     /// Whether text is being held back.
     pub fn has_pending(&self) -> bool {
-        !self.pending.is_empty()
+        self.pending.len() > self.masked
     }
 
-    /// Release what is held back (end of stream, or an idle timeout): it did
-    /// not turn into a secret.
+    /// Nothing arrived for a while. The held text is the start of a known
+    /// secret, so it is never released in clear: a mask is emitted for it and
+    /// the stream remembers that it is inside a secret, so whatever follows is
+    /// checked against the rest of the pattern and masked with it.
+    pub fn idle_flush(&mut self) -> String {
+        if self.pending.len() <= self.masked {
+            return String::new();
+        }
+        // Already inside a masked secret: the one mask covers the new text too.
+        let inside = self.masked > 0;
+        self.masked = self.pending.len();
+        if inside {
+            String::new()
+        } else {
+            MASK.to_string()
+        }
+    }
+
+    /// End of stream: release what is held back, which did not turn into a
+    /// secret (apart from the part already masked by an idle flush).
     pub fn finish(&mut self) -> String {
         let rest = std::mem::take(&mut self.pending);
-        self.redactor.redact(&rest).into_owned()
+        let masked = std::mem::take(&mut self.masked);
+        self.redactor.redact_after(&rest, masked).into_owned()
     }
 }
 
@@ -378,5 +433,124 @@ mod tests {
         assert_eq!(s.push("hello\n"), "hello\n");
         assert!(!s.has_pending());
         assert_eq!(s.push("world\n"), "world\n");
+    }
+
+    #[test]
+    fn a_secret_split_by_an_idle_gap_is_masked_whole() {
+        let r = redactor(&["s3cr3t-token"]);
+        let mut s = r.stream();
+        let mut out = s.push("value=s3cr3");
+        assert_eq!(out, "value=");
+        // The held start of a known secret is never released in clear.
+        let flushed = s.idle_flush();
+        assert_eq!(flushed, "***");
+        assert!(!s.has_pending());
+        out.push_str(&flushed);
+        out.push_str(&s.push("t-token done"));
+        out.push_str(&s.finish());
+        assert_eq!(out, "value=*** done");
+        assert!(!out.contains("s3cr3t"));
+        assert!(!out.contains("t-token"));
+    }
+
+    #[test]
+    fn an_idle_gap_in_the_middle_of_a_longer_wait_keeps_masking() {
+        let r = redactor(&["s3cr3t-token"]);
+        let mut s = r.stream();
+        let mut out = s.push("a s3c");
+        out.push_str(&s.idle_flush());
+        out.push_str(&s.idle_flush());
+        out.push_str(&s.push("r3t-"));
+        out.push_str(&s.idle_flush());
+        out.push_str(&s.push("token b"));
+        out.push_str(&s.finish());
+        assert_eq!(out, "a *** b");
+        // Never completing: the masked prefix stays masked, the rest follows.
+        let mut s = r.stream();
+        let mut out = s.push("x s3c");
+        out.push_str(&s.idle_flush());
+        out.push_str(&s.push("ret done\n"));
+        out.push_str(&s.finish());
+        assert_eq!(out, "x ***ret done\n");
+    }
+
+    #[test]
+    fn a_short_secret_that_starts_a_longer_one_waits_for_the_next_chunk() {
+        let r = redactor(&["abcd1234", "abcd1234XYZ0"]);
+        // The long secret follows the boundary.
+        let mut s = r.stream();
+        let out = [s.push("k=abcd1234"), s.push("XYZ0 end"), s.finish()].concat();
+        assert_eq!(out, "k=*** end");
+        // The short one is alone.
+        let mut s = r.stream();
+        let out = [s.push("k=abcd1234"), s.push(" end"), s.finish()].concat();
+        assert_eq!(out, "k=*** end");
+        // The short one is followed by other text that begins like the long one.
+        let mut s = r.stream();
+        let out = [s.push("k=abcd1234"), s.push("XY end"), s.finish()].concat();
+        assert_eq!(out, "k=***XY end");
+        // Stream end right after the short one.
+        let mut s = r.stream();
+        let out = [s.push("k=abcd1234"), s.finish()].concat();
+        assert_eq!(out, "k=***");
+    }
+
+    /// Small deterministic generator, so the corpus is the same on every run.
+    fn lcg(state: &mut u64) -> u64 {
+        *state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        *state >> 33
+    }
+
+    #[test]
+    fn streaming_equals_one_shot_for_random_chunkings() {
+        let secrets = ["abcd1234", "abcd1234XYZ0", "s3cr3t-token", "p@ss w0rd!"];
+        let r = redactor(&secrets);
+        let pieces = [
+            "abcd1234",
+            "abcd1234XYZ0",
+            "s3cr3t-token",
+            "p@ss w0rd!",
+            "abcd",
+            "XYZ0",
+            "s3cr3t",
+            "token",
+            " ",
+            "\n",
+            "plain text ",
+            "user:",
+            "-",
+            "1234",
+        ];
+        let mut seed = 42u64;
+        for _ in 0..400 {
+            let mut text = String::new();
+            for _ in 0..(3 + lcg(&mut seed) % 10) {
+                text.push_str(pieces[(lcg(&mut seed) % pieces.len() as u64) as usize]);
+            }
+            let expected = r.redact(&text).into_owned();
+            // A few random chunkings of the same text, at char boundaries.
+            for _ in 0..6 {
+                let mut cuts: Vec<usize> = (0..(1 + lcg(&mut seed) % 6))
+                    .map(|_| (lcg(&mut seed) % (text.len() as u64 + 1)) as usize)
+                    .filter(|i| text.is_char_boundary(*i))
+                    .collect();
+                cuts.sort_unstable();
+                cuts.dedup();
+                let mut s = r.stream();
+                let mut out = String::new();
+                let mut last = 0;
+                for cut in cuts.into_iter().chain(std::iter::once(text.len())) {
+                    out.push_str(&s.push(&text[last..cut]));
+                    last = cut;
+                }
+                out.push_str(&s.finish());
+                assert_eq!(out, expected, "text {text:?}");
+                for secret in secrets {
+                    assert!(!out.contains(secret), "{secret} leaked in {out:?}");
+                }
+            }
+        }
     }
 }

@@ -124,7 +124,7 @@ impl LogCollector {
                     match tokio::time::timeout(REDACT_IDLE_FLUSH, stream.next()).await {
                         Ok(next) => next,
                         Err(_) => {
-                            for (stream_type, text) in redactors.finish() {
+                            for (stream_type, text) in redactors.idle_flush() {
                                 emit_lines(
                                     &container_id,
                                     &buffer,
@@ -388,6 +388,24 @@ impl StreamRedactors {
     fn has_pending(&self) -> bool {
         self.stdout.as_ref().is_some_and(RedactStream::has_pending)
             || self.stderr.as_ref().is_some_and(RedactStream::has_pending)
+    }
+
+    /// Nothing arrived for a while: mask what is held back (see
+    /// [`RedactStream::idle_flush`]).
+    fn idle_flush(&mut self) -> Vec<(LogStream, String)> {
+        let mut out = Vec::new();
+        for (stream, slot) in [
+            (LogStream::Stdout, &mut self.stdout),
+            (LogStream::Stderr, &mut self.stderr),
+        ] {
+            if let Some(r) = slot {
+                let rest = r.idle_flush();
+                if !rest.is_empty() {
+                    out.push((stream, rest));
+                }
+            }
+        }
+        out
     }
 
     /// Release anything held back, per stream.
