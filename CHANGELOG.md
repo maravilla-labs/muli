@@ -37,6 +37,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   gains `suspended`, `suspended_at` and `suspended_reason` (new fields; stored
   users without them load as active). `PipelineRun` gains `actor_user_id`, the
   pusher of a push-triggered run.
+  Runs created before this change carry no actor and are not canceled by a
+  suspension.
 - Release asset downloads check the repository. `DownloadReleaseAsset` and
   `DownloadReleaseAssetStream` take an optional `release_id`; when set, the
   release must belong to `repo_id` and the asset to that release, and a request

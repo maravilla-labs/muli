@@ -144,6 +144,88 @@ mod tests {
         assert!(user.suspended_at.is_none());
     }
 
+    /// A store that cannot be read.
+    struct BrokenStore;
+
+    #[async_trait::async_trait]
+    impl crate::traits::UserStore for BrokenStore {
+        async fn create_user(&self, _: &TenantUser) -> crate::error::Result<String> {
+            Err(crate::error::MuliError::Internal("down".into()))
+        }
+        async fn get_user(&self, _: &str) -> crate::error::Result<Option<TenantUser>> {
+            Err(crate::error::MuliError::Internal("down".into()))
+        }
+        async fn update_user(&self, _: &TenantUser) -> crate::error::Result<()> {
+            Err(crate::error::MuliError::Internal("down".into()))
+        }
+        async fn get_user_by_handle(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> crate::error::Result<Option<TenantUser>> {
+            Err(crate::error::MuliError::Internal("down".into()))
+        }
+        async fn get_user_by_external_id(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> crate::error::Result<Option<TenantUser>> {
+            Err(crate::error::MuliError::Internal("down".into()))
+        }
+        async fn delete_user(&self, _: &str) -> crate::error::Result<()> {
+            Err(crate::error::MuliError::Internal("down".into()))
+        }
+        async fn list_users(&self, _: &str) -> crate::error::Result<Vec<TenantUser>> {
+            Err(crate::error::MuliError::Internal("down".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_error_fails_closed_but_a_missing_user_does_not() {
+        // Real read error: treated as suspended.
+        assert!(is_suspended(&BrokenStore, "t", "u1").await);
+        assert!(is_named_user_suspended(&BrokenStore, "t", "alice").await);
+        // No such record is not an error and not a suspension.
+        let empty = {
+            struct Empty;
+            #[async_trait::async_trait]
+            impl crate::traits::UserStore for Empty {
+                async fn create_user(&self, _: &TenantUser) -> crate::error::Result<String> {
+                    unreachable!()
+                }
+                async fn get_user(&self, _: &str) -> crate::error::Result<Option<TenantUser>> {
+                    Ok(None)
+                }
+                async fn update_user(&self, _: &TenantUser) -> crate::error::Result<()> {
+                    unreachable!()
+                }
+                async fn get_user_by_handle(
+                    &self,
+                    _: &str,
+                    _: &str,
+                ) -> crate::error::Result<Option<TenantUser>> {
+                    Ok(None)
+                }
+                async fn get_user_by_external_id(
+                    &self,
+                    _: &str,
+                    _: &str,
+                ) -> crate::error::Result<Option<TenantUser>> {
+                    Ok(None)
+                }
+                async fn delete_user(&self, _: &str) -> crate::error::Result<()> {
+                    unreachable!()
+                }
+                async fn list_users(&self, _: &str) -> crate::error::Result<Vec<TenantUser>> {
+                    unreachable!()
+                }
+            }
+            Empty
+        };
+        assert!(!is_suspended(&empty, "t", "u1").await);
+        assert!(!is_named_user_suspended(&empty, "t", "alice").await);
+    }
+
     #[test]
     fn suspend_and_resume_are_idempotent() {
         let mut user = TenantUser::new("t".into(), "alice".into(), "e".into(), "a@x".into());

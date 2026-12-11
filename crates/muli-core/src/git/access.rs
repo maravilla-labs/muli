@@ -669,6 +669,45 @@ mod tests {
         );
     }
 
+    /// Existing organization-type repositories often carry a user id as
+    /// `owner_id` plus a collaborator entry for that user. The explicit entry
+    /// must grant everything the old implicit owner rule did, for every
+    /// permission any operation (read, push, settings, delete, webhooks,
+    /// collaborators, releases, locks) is gated on.
+    #[tokio::test]
+    async fn test_org_repo_user_owner_id_with_full_collaborator_keeps_every_permission() {
+        let mut repo = make_repo(true, "alice");
+        repo.owner_type = crate::git::OwnerType::Organization;
+        let store = MockCollaboratorStore::new();
+        store.add(RepositoryCollaborator::new(
+            "tenant-1".into(),
+            "repo-1".into(),
+            "alice".into(),
+            vec![
+                GitPermission::Pull,
+                GitPermission::Push,
+                GitPermission::Admin,
+            ],
+        ));
+        for required in [
+            GitPermission::Pull,
+            GitPermission::Push,
+            GitPermission::Admin,
+        ] {
+            let verdict = check_repo_access(&repo, Some("alice"), required, &store, None).await;
+            assert_eq!(verdict, RepoAccessVerdict::Allowed, "{required:?}");
+        }
+        // A different user of the same tenant gets nothing from alice's entry.
+        let verdict =
+            check_repo_access(&repo, Some("bob"), GitPermission::Pull, &store, None).await;
+        assert_eq!(
+            verdict,
+            RepoAccessVerdict::Denied {
+                reason: "access denied"
+            }
+        );
+    }
+
     #[tokio::test]
     async fn test_empty_owner_gives_no_implicit_access() {
         let repo = make_repo(true, "");
