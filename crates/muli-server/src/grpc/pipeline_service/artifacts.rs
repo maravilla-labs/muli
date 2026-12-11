@@ -29,6 +29,9 @@ impl PipelineServiceImpl {
             return Err(Status::invalid_argument("run_id is required"));
         }
 
+        self.authorize_run(&caller_tenant, &req.run_id, &req.repo_id)
+            .await?;
+
         let artifacts = self
             .artifact_store
             .list_by_run(&caller_tenant, &req.run_id)
@@ -57,6 +60,18 @@ impl PipelineServiceImpl {
             .await
             .map_err(|e| Status::internal(format!("Failed to get artifact: {e}")))?
             .ok_or_else(|| Status::not_found("Artifact not found"))?;
+
+        // The artifact's run must belong to the named repository. Same
+        // NotFound as a missing artifact.
+        self.authorize_run(&caller_tenant, &artifact.run_id, &req.repo_id)
+            .await
+            .map_err(|e| {
+                if e.code() == tonic::Code::NotFound {
+                    Status::not_found("Artifact not found")
+                } else {
+                    e
+                }
+            })?;
 
         let data = self
             .artifact_storage

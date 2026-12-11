@@ -46,6 +46,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   mismatch is the same NotFound as a missing asset. New setting
   `MULI_RELEASE_REQUIRE_RELEASE_ID` (default `false`) refuses downloads that
   omit `release_id`.
+- Run-scoped pipeline RPCs check the repository. `StreamStepLogs`,
+  `ListArtifacts` and `DownloadArtifact` gain a `repo_id` field, and together
+  with `GetStepLogs`, `CancelPipeline` and `RetryPipeline` they now load the
+  run and answer NotFound when it belongs to another repository (the same
+  answer as a missing run). New setting `MULI_PIPELINE_REQUIRE_REPO_ID`
+  (default `false`) refuses these requests when `repo_id` is empty.
 - Registry tokens can be scoped below the tenant. `CreateRegistryTokenRequest`
   takes an optional `scope`: namespaces (`@acme`, matching `@acme/...`) and/or
   package-name prefixes (`ui-`). A scoped token reads and publishes only

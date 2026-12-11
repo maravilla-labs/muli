@@ -235,11 +235,13 @@ message StreamStepLogsRequest {
   string tenant_id = 1;
   string run_id = 2;
   string step_name = 3;
+  string repo_id = 4;  // Verify run belongs to this repo
 }
 
 message ListArtifactsRequest {
   string tenant_id = 1;
   string run_id = 2;
+  string repo_id = 3;  // Verify run belongs to this repo
 }
 
 message ListArtifactsResponse {
@@ -249,6 +251,7 @@ message ListArtifactsResponse {
 message DownloadArtifactRequest {
   string tenant_id = 1;
   string artifact_id = 2;
+  string repo_id = 3;  // Verify the artifact's run belongs to this repo
 }
 
 message ListCachesRequest {

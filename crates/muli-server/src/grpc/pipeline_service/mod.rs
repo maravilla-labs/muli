@@ -38,6 +38,8 @@ mod helpers;
 mod logs;
 pub(crate) mod runs;
 mod secrets;
+#[cfg(test)]
+mod tests;
 
 pub struct PipelineServiceImpl {
     pub pipeline_store: Arc<dyn PipelineStore>,
@@ -61,6 +63,10 @@ pub struct PipelineServiceImpl {
     /// phases as a push-triggered one; `None` when pipelines or git are disabled.
     pub pipeline_trigger: Option<Arc<crate::pipeline_trigger::PipelineTriggerImpl>>,
     pub encryption_key: Option<[u8; 32]>,
+    /// Refuse run-scoped requests (logs, artifacts, cancel, retry) that do not
+    /// name their repository. Off by default; a request that does name it is
+    /// always checked against the run.
+    pub require_repo_id: bool,
 }
 
 pub(crate) type BoxStream<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;

@@ -387,6 +387,7 @@ fn pipeline_service(env: &CheckoutE2eEnv) -> PipelineServiceImpl {
         job_log_store: env.job_log_store.clone(),
         log_collectors: env.log_collectors.clone(),
         max_log_lines: 10_000,
+        require_repo_id: false,
         job_submitter: env.job_submitter.clone(),
         repo_store: env.repo_store.clone(),
         git_root: env.git_root.path().to_path_buf(),
@@ -1358,6 +1359,7 @@ async fn test_stream_step_logs_returns_backlog_then_live_lines_without_duplicate
                 tenant_id: TENANT.into(),
                 run_id: run.id.clone(),
                 step_name: "install".into(),
+                ..Default::default()
             },
             TENANT,
         ))
@@ -1476,6 +1478,7 @@ async fn test_stream_step_logs_replays_completed_step_logs_and_closes() {
                 tenant_id: TENANT.into(),
                 run_id: run.id.clone(),
                 step_name: "build".into(),
+                ..Default::default()
             },
             TENANT,
         ))
@@ -1883,6 +1886,7 @@ jobs:
                 tenant_id: TENANT.into(),
                 run_id: run_id.clone(),
                 step_name: step_name.clone(),
+                ..Default::default()
             },
             TENANT,
         ))

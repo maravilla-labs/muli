@@ -175,6 +175,7 @@ pub(crate) async fn start_grpc(
         git_base_url: config.effective_git_base_url(),
         org_secret_store: stores.org_secret_store,
         pipeline_trigger,
+        require_repo_id: config.pipeline_require_repo_id,
         encryption_key: config
             .pipeline_secret_encryption_key
             .as_ref()

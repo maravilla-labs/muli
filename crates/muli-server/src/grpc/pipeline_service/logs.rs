@@ -40,14 +40,10 @@ impl PipelineServiceImpl {
         &self,
         tenant_id: &str,
         run_id: &str,
+        repo_id: &str,
         step_name: &str,
     ) -> Result<String, Status> {
-        let _run = self
-            .run_store
-            .get_run(tenant_id, run_id)
-            .await
-            .map_err(|e| Status::internal(format!("Failed to get run: {e}")))?
-            .ok_or_else(|| Status::not_found(format!("run {run_id} not found")))?;
+        self.authorize_run(tenant_id, run_id, repo_id).await?;
 
         let steps = self
             .step_store
@@ -79,22 +75,9 @@ impl PipelineServiceImpl {
             return Err(Status::invalid_argument("run_id is required"));
         }
 
-        // Verify run belongs to the requested repo
-        if !req.repo_id.is_empty() {
-            let run = self
-                .run_store
-                .get_run(&caller_tenant, &req.run_id)
-                .await
-                .map_err(|e| Status::internal(format!("Failed to get run: {e}")))?
-                .ok_or_else(|| Status::not_found(format!("run {} not found", req.run_id)))?;
-            if run.repo_id != req.repo_id {
-                return Err(Status::not_found(format!("run {} not found", req.run_id)));
-            }
-        }
-
         // Find the step by run_id + step_name
         let job_id = self
-            .resolve_step_job_id(&caller_tenant, &req.run_id, &req.step_name)
+            .resolve_step_job_id(&caller_tenant, &req.run_id, &req.repo_id, &req.step_name)
             .await?;
 
         // Fetch logs from the job log store
@@ -141,7 +124,7 @@ impl PipelineServiceImpl {
         }
 
         let job_id = self
-            .resolve_step_job_id(&caller_tenant, &req.run_id, &req.step_name)
+            .resolve_step_job_id(&caller_tenant, &req.run_id, &req.repo_id, &req.step_name)
             .await?;
 
         let (tx, rx) = mpsc::channel(256);

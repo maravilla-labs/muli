@@ -44,6 +44,11 @@ pub struct ServerConfig {
     /// callers written before the field existed keep working. Set via
     /// `MULI_RELEASE_REQUIRE_RELEASE_ID`.
     pub release_require_release_id: bool,
+    /// When true, run-scoped pipeline requests (step logs, artifacts, cancel,
+    /// retry) must name their repository (`repo_id`); requests without it are
+    /// refused. Off by default so callers written before the field existed keep
+    /// working. Set via `MULI_PIPELINE_REQUIRE_REPO_ID`.
+    pub pipeline_require_repo_id: bool,
     /// Fallback read visibility for a tenant with no stored record:
     /// `private` (default) | `authenticated` | `public`. Per-tenant records
     /// (set by the control plane) override this. Unknown values fail closed to
@@ -145,6 +150,7 @@ impl std::fmt::Debug for ServerConfig {
                 "registry_tenant_per_handle",
                 &self.registry_tenant_per_handle,
             )
+            .field("pipeline_require_repo_id", &self.pipeline_require_repo_id)
             .field(
                 "release_require_release_id",
                 &self.release_require_release_id,
@@ -242,6 +248,7 @@ impl Default for ServerConfig {
             registry_domain: "localhost".to_string(),
             registry_tenant_per_handle: false,
             release_require_release_id: false,
+            pipeline_require_repo_id: false,
             registry_default_visibility: "private".to_string(),
             registry_root: None,
             registry_max_size_gb: 50.0,

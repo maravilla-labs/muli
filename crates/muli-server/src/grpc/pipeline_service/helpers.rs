@@ -78,3 +78,31 @@ pub async fn create_steps_from_yaml(
     }
     Ok(all_steps)
 }
+
+impl super::PipelineServiceImpl {
+    /// Load a run and prove it belongs to the caller's tenant and, when the
+    /// request names one, to `repo_id`. A mismatch is the same NotFound as a
+    /// missing run, so a run id of another repository reveals nothing.
+    /// With `pipeline_require_repo_id` on, an empty `repo_id` is refused.
+    pub(super) async fn authorize_run(
+        &self,
+        tenant_id: &str,
+        run_id: &str,
+        repo_id: &str,
+    ) -> Result<muli_core::pipeline::PipelineRun, Status> {
+        if self.require_repo_id && repo_id.is_empty() {
+            return Err(Status::invalid_argument("repo_id is required"));
+        }
+        let not_found = || Status::not_found(format!("run {run_id} not found"));
+        let run = self
+            .run_store
+            .get_run(tenant_id, run_id)
+            .await
+            .map_err(|e| Status::internal(format!("Failed to get run: {e}")))?
+            .ok_or_else(not_found)?;
+        if run.tenant_id != tenant_id || (!repo_id.is_empty() && run.repo_id != repo_id) {
+            return Err(not_found());
+        }
+        Ok(run)
+    }
+}

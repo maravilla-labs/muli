@@ -211,20 +211,8 @@ impl PipelineServiceImpl {
         }
 
         let mut run = self
-            .run_store
-            .get_run(&caller_tenant, &req.run_id)
-            .await
-            .map_err(|e| Status::internal(format!("Failed to get run: {e}")))?
-            .ok_or_else(|| Status::not_found(format!("run {} not found", req.run_id)))?;
-
-        if run.tenant_id != caller_tenant {
-            return Err(Status::not_found(format!("run {} not found", req.run_id)));
-        }
-
-        // Verify run belongs to the requested repo
-        if !req.repo_id.is_empty() && run.repo_id != req.repo_id {
-            return Err(Status::not_found(format!("run {} not found", req.run_id)));
-        }
+            .authorize_run(&caller_tenant, &req.run_id, &req.repo_id)
+            .await?;
 
         if run.state.is_terminal() {
             return Err(Status::failed_precondition(format!(
@@ -259,20 +247,8 @@ impl PipelineServiceImpl {
 
         // Look up original run
         let original = self
-            .run_store
-            .get_run(&caller_tenant, &req.run_id)
-            .await
-            .map_err(|e| Status::internal(format!("Failed to get run: {e}")))?
-            .ok_or_else(|| Status::not_found(format!("run {} not found", req.run_id)))?;
-
-        if original.tenant_id != caller_tenant {
-            return Err(Status::not_found(format!("run {} not found", req.run_id)));
-        }
-
-        // Verify run belongs to the requested repo
-        if !req.repo_id.is_empty() && original.repo_id != req.repo_id {
-            return Err(Status::not_found(format!("run {} not found", req.run_id)));
-        }
+            .authorize_run(&caller_tenant, &req.run_id, &req.repo_id)
+            .await?;
 
         if !original.state.is_terminal() {
             return Err(Status::failed_precondition(format!(
