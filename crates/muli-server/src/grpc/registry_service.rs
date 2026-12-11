@@ -17,7 +17,8 @@ use muli_proto::{
     CreateRegistryTokenRequest, CreateRegistryTokenResponse, GetRegistryUsageRequest,
     GetRegistryUsageResponse, GetRegistryVisibilityRequest, GetRegistryVisibilityResponse,
     GetTenantQuotaRequest, GetTenantQuotaResponse, ListRegistryTokensRequest,
-    ListRegistryTokensResponse, RegistryTokenInfo, RevokeRegistryTokenRequest,
+    ListRegistryTokensResponse, MoveRegistryNamespaceRequest, MoveRegistryNamespaceResponse,
+    MovedRegistryPackage, RegistryTokenInfo, RevokeRegistryTokenRequest,
     RevokeRegistryTokenResponse, RotateRegistryTokenRequest, RotateRegistryTokenResponse,
     SetRegistryVisibilityRequest, SetRegistryVisibilityResponse, SetTenantQuotaRequest,
     SetTenantQuotaResponse,
@@ -74,6 +75,8 @@ pub struct RegistryServiceImpl {
     /// Resolves `user_id` on token creation so a token can only be bound to a
     /// user of the tenant it is issued for.
     pub user_store: Arc<dyn UserStore>,
+    /// Registry storage root, for namespace moves.
+    pub registry_root: std::path::PathBuf,
 }
 
 impl RegistryServiceImpl {
@@ -442,6 +445,75 @@ impl RegistryService for RegistryServiceImpl {
             visibility: visibility.as_str().to_string(),
         }))
     }
+
+    async fn move_registry_namespace(
+        &self,
+        request: Request<MoveRegistryNamespaceRequest>,
+    ) -> Result<Response<MoveRegistryNamespaceResponse>, Status> {
+        use muli_registry::namespace_move::{MoveError, Outcome, move_namespace};
+
+        // Administrative, like quota changes: a tenant must not move its own
+        // packages (or pull another tenant's into itself), so the caller may be
+        // neither side of the move.
+        let caller_tenant = extract_tenant_id(&request)?;
+        let req = request.into_inner();
+        if req.source_tenant_id.is_empty()
+            || req.target_tenant_id.is_empty()
+            || req.namespace.is_empty()
+        {
+            return Err(Status::invalid_argument(
+                "source_tenant_id, target_tenant_id and namespace are required",
+            ));
+        }
+        if caller_tenant == req.source_tenant_id || caller_tenant == req.target_tenant_id {
+            return Err(Status::permission_denied(
+                "tenants cannot move their own namespaces; contact an administrator",
+            ));
+        }
+
+        let report = move_namespace(
+            &self.registry_root,
+            &req.source_tenant_id,
+            &req.target_tenant_id,
+            &req.namespace,
+            req.dry_run,
+            Some(self.quota_store.clone()),
+        )
+        .await
+        .map_err(|e| match e {
+            MoveError::InvalidInput(m) => Status::invalid_argument(m),
+            MoveError::Conflict(_) => Status::failed_precondition(e.to_string()),
+            MoveError::Verification(_) | MoveError::Storage(_) => Status::internal(e.to_string()),
+        })?;
+
+        info!(
+            operation = "move_registry_namespace",
+            caller_tenant = %caller_tenant,
+            source_tenant_id = %req.source_tenant_id,
+            target_tenant_id = %req.target_tenant_id,
+            namespace = %req.namespace,
+            dry_run = req.dry_run,
+            packages = report.packages.len(),
+            bytes_moved = report.bytes_moved,
+            "audit: registry namespace moved"
+        );
+
+        Ok(Response::new(MoveRegistryNamespaceResponse {
+            dry_run: report.dry_run,
+            bytes_moved: report.bytes_moved,
+            packages: report
+                .packages
+                .into_iter()
+                .map(|p| MovedRegistryPackage {
+                    format: p.format.to_string(),
+                    name: p.name,
+                    versions: p.versions,
+                    bytes: p.bytes,
+                    already_in_target: p.outcome == Outcome::AlreadyInTarget,
+                })
+                .collect(),
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -459,6 +531,7 @@ mod tests {
             quota_store: Arc::new(MemoryTenantQuotaStore::new()),
             visibility_store: Arc::new(MemoryRegistryVisibilityStore::new()),
             user_store: Arc::new(MemoryUserStore::new()),
+            registry_root: std::env::temp_dir().join("muli-registry-service-tests"),
         }
     }
 
@@ -550,5 +623,162 @@ mod tests {
             assert_eq!(err.code(), tonic::Code::InvalidArgument, "{bad:?}");
         }
         assert!(list(&svc, "acme-t").await.is_empty());
+    }
+
+    // ---- namespace moves -------------------------------------------------
+
+    fn service_in(root: &std::path::Path) -> RegistryServiceImpl {
+        let mut s = service();
+        s.registry_root = root.to_path_buf();
+        s
+    }
+
+    fn write(root: &std::path::Path, tenant: &str, rel: &str, data: &str) {
+        let path = root.join(tenant).join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, data).unwrap();
+    }
+
+    fn move_req(
+        source: &str,
+        target: &str,
+        ns: &str,
+        dry_run: bool,
+    ) -> MoveRegistryNamespaceRequest {
+        MoveRegistryNamespaceRequest {
+            source_tenant_id: source.into(),
+            target_tenant_id: target.into(),
+            namespace: ns.into(),
+            dry_run,
+        }
+    }
+
+    #[tokio::test]
+    async fn move_namespace_is_admin_only_and_moves_only_that_namespace() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (scope, v) in [("acme", "1.0.0"), ("acme", "1.1.0"), ("globex", "1.0.0")] {
+            write(
+                root,
+                "shared",
+                &format!("npm/@{scope}__ui/-/ui-{v}.tgz"),
+                &format!("{scope}-{v}"),
+            );
+        }
+        write(
+            root,
+            "shared",
+            "npm/@acme__ui/metadata.json",
+            r#"{"versions":{"1.0.0":{},"1.1.0":{}}}"#,
+        );
+        let svc = service_in(root);
+
+        // The source and the target tenant cannot call it for themselves.
+        for caller in ["shared", "acme-org"] {
+            let err = svc
+                .move_registry_namespace(as_tenant(
+                    move_req("shared", "acme-org", "@acme", false),
+                    caller,
+                ))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), tonic::Code::PermissionDenied, "{caller}");
+        }
+        assert!(root.join("shared/npm/@acme__ui").exists());
+
+        // Missing fields and a bad namespace are refused.
+        for bad in [
+            move_req("", "acme-org", "@acme", false),
+            move_req("shared", "acme-org", "", false),
+        ] {
+            let err = svc
+                .move_registry_namespace(as_tenant(bad, "admin"))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), tonic::Code::InvalidArgument);
+        }
+        let err = svc
+            .move_registry_namespace(as_tenant(
+                move_req("shared", "acme-org", "a/b", false),
+                "admin",
+            ))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), tonic::Code::InvalidArgument);
+
+        // A dry run lists and changes nothing.
+        let dry = svc
+            .move_registry_namespace(as_tenant(
+                move_req("shared", "acme-org", "@acme", true),
+                "admin",
+            ))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(dry.dry_run);
+        assert_eq!(dry.packages.len(), 1);
+        assert_eq!(dry.packages[0].name, "@acme/ui");
+        assert_eq!(dry.packages[0].versions, vec!["1.0.0", "1.1.0"]);
+        assert!(!root.join("acme-org").exists());
+
+        // The real move takes @acme only; @globex stays in the source.
+        let done = svc
+            .move_registry_namespace(as_tenant(
+                move_req("shared", "acme-org", "@acme", false),
+                "admin",
+            ))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(done.packages.len(), 1);
+        assert!(!done.packages[0].already_in_target);
+        assert!(root.join("acme-org/npm/@acme__ui/-/ui-1.1.0.tgz").exists());
+        assert!(!root.join("shared/npm/@acme__ui").exists());
+        assert!(root.join("shared/npm/@globex__ui/-/ui-1.0.0.tgz").exists());
+
+        // A rerun moves nothing.
+        let again = svc
+            .move_registry_namespace(as_tenant(
+                move_req("shared", "acme-org", "@acme", false),
+                "admin",
+            ))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(again.packages.is_empty());
+        assert_eq!(again.bytes_moved, 0);
+    }
+
+    #[tokio::test]
+    async fn move_namespace_conflict_is_a_failed_precondition_and_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            "shared",
+            "npm/@acme__ui/metadata.json",
+            r#"{"versions":{"1.0.0":{}}}"#,
+        );
+        write(
+            root,
+            "acme-org",
+            "npm/@acme__ui/metadata.json",
+            r#"{"versions":{"2.0.0":{}}}"#,
+        );
+        let svc = service_in(root);
+        let err = svc
+            .move_registry_namespace(as_tenant(
+                move_req("shared", "acme-org", "@acme", false),
+                "admin",
+            ))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+        assert!(err.message().contains("npm @acme/ui"));
+        assert!(root.join("shared/npm/@acme__ui/metadata.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(root.join("acme-org/npm/@acme__ui/metadata.json")).unwrap(),
+            r#"{"versions":{"2.0.0":{}}}"#
+        );
     }
 }

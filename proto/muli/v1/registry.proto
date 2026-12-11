@@ -17,6 +17,8 @@ service RegistryService {
   rpc GetTenantQuota(GetTenantQuotaRequest) returns (GetTenantQuotaResponse);
   rpc SetRegistryVisibility(SetRegistryVisibilityRequest) returns (SetRegistryVisibilityResponse);
   rpc GetRegistryVisibility(GetRegistryVisibilityRequest) returns (GetRegistryVisibilityResponse);
+  // Administrative: move every package of a namespace to another tenant.
+  rpc MoveRegistryNamespace(MoveRegistryNamespaceRequest) returns (MoveRegistryNamespaceResponse);
 }
 
 enum RegistryPermission {
@@ -130,4 +132,40 @@ message GetRegistryVisibilityRequest {
 
 message GetRegistryVisibilityResponse {
   string visibility = 1;
+}
+
+// --- Namespace moves ---
+
+// Moves every npm, Luat and (for a bare namespace) Maven package of
+// `namespace` from one tenant to another, keeping versions, digests, tarballs,
+// metadata, dist-tags and publish dates. `@acme` selects the npm and Luat
+// scope; `acme` also selects Maven group ids `acme` and `acme.*`. Container
+// images and Cargo crates are not moved. Refused when the target already holds
+// a package of the same name with different contents (nothing changes); safe
+// to repeat. The source copy is removed only after the target is verified.
+message MoveRegistryNamespaceRequest {
+  string source_tenant_id = 1;
+  string target_tenant_id = 2;
+  string namespace = 3;
+  // List what would move; change nothing.
+  bool dry_run = 4;
+}
+
+message MovedRegistryPackage {
+  // "npm", "luat" or "maven".
+  string format = 1;
+  // "@acme/ui" or "com.acme:lib".
+  string name = 2;
+  repeated string versions = 3;
+  uint64 bytes = 4;
+  // True when an identical copy was already in the target (an interrupted
+  // earlier run); only the source copy is removed.
+  bool already_in_target = 5;
+}
+
+message MoveRegistryNamespaceResponse {
+  bool dry_run = 1;
+  repeated MovedRegistryPackage packages = 2;
+  // Bytes added to the target tenant's usage.
+  uint64 bytes_moved = 3;
 }

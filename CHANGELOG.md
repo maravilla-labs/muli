@@ -46,6 +46,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   mismatch is the same NotFound as a missing asset. New setting
   `MULI_RELEASE_REQUIRE_RELEASE_ID` (default `false`) refuses downloads that
   omit `release_id`.
+- New administrative RPC `MoveRegistryNamespace(source_tenant_id,
+  target_tenant_id, namespace, dry_run)` moves every npm, Luat and Maven
+  package of a namespace (`@acme`: npm and Luat scope; `acme`: also Maven group
+  ids `acme` and `acme.*`) to another registry tenant, keeping versions,
+  digests, tarballs, metadata, dist-tags and publish dates byte for byte.
+  Container images and Cargo crates are not moved. A package already in the
+  target with different contents is a conflict (`FAILED_PRECONDITION`) and
+  nothing changes; an identical one (an interrupted earlier run) is finished
+  by removing the source copy; a rerun moves nothing. Each package is copied,
+  renamed into place, compared with the source and only then removed from it.
+  The usage counters of both tenants follow. The caller may not be the source
+  or the target tenant. Pause publishing to the namespace while it runs.
 - `MULI_REGISTRY_TENANT_PER_HANDLE` is now recommended (and set in
   `.env.example`) for new installations: the registry isolates per tenant only,
   so an organization's CI publishes belong in the organization's own registry

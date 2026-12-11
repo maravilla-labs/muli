@@ -11,6 +11,7 @@ pub mod garbage_collection;
 pub mod luat;
 pub mod maven;
 pub mod metrics;
+pub mod namespace_move;
 pub mod npm;
 pub mod proxy_cache;
 pub mod storage;
