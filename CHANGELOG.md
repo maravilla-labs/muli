@@ -7,6 +7,20 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-11
+
+### Breaking changes
+- `DeleteTenant` requires the new `confirm` field (field 2 of
+  `DeleteTenantRequest`) to equal the tenant id, and refuses tenants listed in
+  `MULI_PROTECTED_TENANTS`. Callers that do not send `confirm` now get
+  `INVALID_ARGUMENT`. `DeleteTenant` also now removes everything the tenant
+  holds (see Security below).
+- Everything else in this release is additive and compatible: new proto fields
+  use new numbers, and the stricter repository and release-id checks are off
+  until `MULI_PIPELINE_REQUIRE_REPO_ID` and `MULI_RELEASE_REQUIRE_RELEASE_ID`
+  are set. Scoped registry tokens are refused on formats that cannot honor a
+  scope, and npm names containing `__` can no longer be published.
+
 ### Security
 - `DeleteTenant` now purges everything the tenant holds, not just the tenant
   record: repositories (bare git data and LFS objects), registry packages,
