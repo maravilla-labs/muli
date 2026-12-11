@@ -45,6 +45,7 @@ fn assignment_to_job(assignment: &JobAssignment) -> Job {
         .map(|e| CoreEnvVar {
             name: e.name.clone(),
             value: e.value.clone(),
+            secret: e.secret,
         })
         .collect();
 

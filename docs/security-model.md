@@ -16,6 +16,17 @@ This document describes the current security posture and trust boundaries for Mu
 - Tenant scoping is enforced through `x-tenant-id` metadata and per-resource ownership checks.
 - Git/registry tokens are scoped per tenant and permission-checked (`pull` / `push` / `admin`).
 
+### Secret masking in job logs
+
+Job log output is masked before it is stored or streamed. The values of env vars
+flagged `secret` (pipeline runs flag repository and organization secrets, the
+ambient registry token and variables built from a secret) are replaced with
+`***`, in raw, base64 and percent-encoded form. Values shorter than 4 characters
+are not masked. Masking is by value, so it cannot catch a secret a script
+transforms in other ways (hashing, splitting into pieces, reversing); treat it as
+a safety net, not a reason to print secrets. A secret spanning a Docker log
+record boundary of more than 16 KiB may escape detection.
+
 ### Scoped registry tokens
 
 A registry token is limited to its tenant. `CreateRegistryToken` may further

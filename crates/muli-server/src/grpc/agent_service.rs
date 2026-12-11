@@ -305,7 +305,11 @@ impl AgentService for AgentServiceImpl {
                     Err(e) => {
                         return Err(Status::internal(format!("Failed to look up job: {e}")));
                     }
-                    Ok(Some(_)) => {} // ownership verified
+                    Ok(Some(job)) => {
+                        // Ownership verified. Mask the job's secrets here too,
+                        // whatever the agent already did.
+                        collector.set_redactor(muli_engine::redact::Redactor::for_job(&job));
+                    }
                 }
 
                 tracing::debug!(job_id = %jid, "Registering agent log collector");
@@ -410,6 +414,7 @@ fn job_to_assignment(job: &Job) -> JobAssignment {
             .map(|e| muli_proto::EnvVar {
                 name: e.name.clone(),
                 value: e.value.clone(),
+                secret: e.secret,
             })
             .collect(),
         resources: Some(muli_proto::ResourceSpec {

@@ -3216,6 +3216,7 @@ dependencies = [
 name = "muli-engine"
 version = "0.5.6"
 dependencies = [
+ "aho-corasick",
  "async-trait",
  "backoff",
  "base64",

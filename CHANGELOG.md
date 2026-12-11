@@ -46,6 +46,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   mismatch is the same NotFound as a missing asset. New setting
   `MULI_RELEASE_REQUIRE_RELEASE_ID` (default `false`) refuses downloads that
   omit `release_id`.
+- Job logs mask secret values. Before a log line is buffered, streamed or
+  stored, every value of a job env var flagged `secret` is replaced with `***`,
+  including its base64 forms (standard and URL-safe, with or without padding,
+  with a trailing newline, and as the tail of `user:secret`) and its
+  percent-encoded forms. Values under 4 characters are not masked, a multi-line
+  secret is masked line by line, and a value split across two chunks of
+  container output is caught by briefly holding back text that could still turn
+  into a secret. Pipeline runs flag the values that came from repository and
+  organization secrets, the ambient registry token and any variable built from
+  a secret. `EnvVar` (job submission and agent assignment) gains `secret`
+  (default false), so submitters can flag their own; agents mask at the source
+  and the server masks again. Logs stored before this change are unchanged.
 - Run-scoped pipeline RPCs check the repository. `StreamStepLogs`,
   `ListArtifacts` and `DownloadArtifact` gain a `repo_id` field, and together
   with `GetStepLogs`, `CancelPipeline` and `RetryPipeline` they now load the

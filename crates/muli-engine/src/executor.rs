@@ -87,6 +87,10 @@ impl DockerExecutor {
         let spec = &job.spec;
         let timeout_duration = Duration::from_secs(spec.resources.timeout_seconds);
 
+        // Mask the job's secret values in everything logged from here on:
+        // checkout output, container output and the final one-shot fetch.
+        log_collector.set_redactor(crate::redact::Redactor::for_job(job));
+
         // 1. Ensure image is available
         image::ensure_image(
             &self.docker,

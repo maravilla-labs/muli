@@ -773,6 +773,7 @@ fn build_env_vars(
         env.push(EnvVar {
             name: k.clone(),
             value: v.clone(),
+            secret: false,
         });
     }
     // 2. Item-level (overrides pipeline)
@@ -781,6 +782,7 @@ fn build_env_vars(
         env.push(EnvVar {
             name: k.clone(),
             value: v.clone(),
+            secret: false,
         });
     }
     // 3. Run-level env_vars (vault secrets + caller — overrides everything)
@@ -789,6 +791,7 @@ fn build_env_vars(
         env.push(EnvVar {
             name: k.clone(),
             value: v.clone(),
+            secret: run.secret_env_names.iter().any(|n| n == k),
         });
     }
     // 4. Built-in vars (always highest priority)
@@ -806,6 +809,7 @@ fn build_env_vars(
         env.push(EnvVar {
             name: k.to_string(),
             value: v.to_string(),
+            secret: false,
         });
     }
     if let Some(url) = clone_url {
@@ -813,6 +817,7 @@ fn build_env_vars(
         env.push(EnvVar {
             name: "PIPELINE_CLONE_URL".into(),
             value: url.to_string(),
+            secret: false,
         });
     }
     // Ambient registry access. The URL is harmless (just a host) and is injected
@@ -823,6 +828,7 @@ fn build_env_vars(
         env.push(EnvVar {
             name: "MULI_REGISTRY_URL".into(),
             value: url.to_string(),
+            secret: false,
         });
     }
     if let Some(token) = registry_token {
@@ -830,6 +836,7 @@ fn build_env_vars(
         env.push(EnvVar {
             name: "MULI_REGISTRY_TOKEN".into(),
             value: token.to_string(),
+            secret: true,
         });
     }
 
@@ -841,7 +848,27 @@ fn build_env_vars(
         .collect();
     let secret_map: HashMap<String, String> = run.env_vars.clone();
     for e in &mut env {
-        e.value = interpolate(&e.value, &secret_map, &env_map);
+        let interpolated = interpolate(&e.value, &secret_map, &env_map);
+        // A variable built from a secret (`user:${{ secrets.PW }}`) is as
+        // sensitive as the secret itself.
+        if interpolated != e.value && e.value.contains("secrets.") {
+            e.secret = true;
+        }
+        e.value = interpolated;
+    }
+    // ...and so is any variable that carries a secret's value.
+    let secrets: Vec<String> = env
+        .iter()
+        .filter(|e| e.secret)
+        .map(|e| e.value.clone())
+        .collect();
+    for e in env.iter_mut().filter(|e| !e.secret) {
+        if secrets
+            .iter()
+            .any(|s| s.chars().count() >= 4 && e.value.contains(s.as_str()))
+        {
+            e.secret = true;
+        }
     }
 
     env
@@ -1007,6 +1034,42 @@ mod tests {
     /// A job that opts into `registry: write` receives both the registry URL and
     /// the ambient publish token; a job that did not opt in gets the (harmless)
     /// URL but never the token.
+    /// Values from the secret stores, the registry token and anything built from
+    /// a secret are flagged so their logs are masked; plain variables are not.
+    #[test]
+    fn build_env_vars_flags_secrets_for_log_masking() {
+        let mut run = run_with_ref("refs/heads/main");
+        run.env_vars
+            .insert("DB_PASSWORD".into(), "s3cr3t-token".into());
+        run.env_vars
+            .insert("BUILD_PROFILE".into(), "release".into());
+        run.secret_env_names = vec!["DB_PASSWORD".into()];
+        let mut pipeline_env = HashMap::new();
+        pipeline_env.insert(
+            "DB_URL".into(),
+            "pg://app:${{ secrets.DB_PASSWORD }}@db".into(),
+        );
+        pipeline_env.insert("REGION".into(), "eu-west".into());
+        let env = build_env_vars(
+            &pipeline_env,
+            &HashMap::new(),
+            &run,
+            "PIPELINE_JOB_NAME",
+            "build",
+            None,
+            Some("https://acme.localhost"),
+            Some("reg-secret-token"),
+        );
+        let secret = |name: &str| env.iter().find(|e| e.name == name).unwrap().secret;
+        assert!(secret("DB_PASSWORD"));
+        assert!(secret("DB_URL"), "built from a secret");
+        assert!(secret("MULI_REGISTRY_TOKEN"));
+        assert!(!secret("BUILD_PROFILE"), "caller variable is not a secret");
+        assert!(!secret("REGION"));
+        assert!(!secret("MULI_REGISTRY_URL"));
+        assert!(!secret("PIPELINE_SHA"));
+    }
+
     #[test]
     fn build_env_vars_injects_registry_token_only_for_opted_in_job() {
         let run = run_with_ref("refs/tags/v1.0.0");

@@ -95,6 +95,10 @@ pub struct PipelineRun {
     /// Vault secrets are prefixed with WUNDER_, custom env vars are raw.
     #[serde(default)]
     pub env_vars: HashMap<String, String>,
+    /// Names in `env_vars` whose values came from the secret stores. Their
+    /// values are masked in the run's logs; caller-supplied variables are not.
+    #[serde(default)]
+    pub secret_env_names: Vec<String>,
     /// Arbitrary webhook data from the pipeline YAML `webhook:` block,
     /// captured at run creation time and included in webhook payloads.
     #[serde(default)]
@@ -133,6 +137,7 @@ impl PipelineRun {
             state: PipelineRunState::Pending,
             yaml_content,
             env_vars: HashMap::new(),
+            secret_env_names: Vec::new(),
             webhook_data: HashMap::new(),
             started_at: None,
             finished_at: None,

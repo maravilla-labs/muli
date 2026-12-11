@@ -90,6 +90,11 @@ pub struct JobSpec {
 pub struct EnvVar {
     pub name: String,
     pub value: String,
+    /// The value is a secret: it is masked (`***`) in the job's logs before
+    /// they are stored or streamed. Defaults to false for jobs stored or
+    /// submitted before the flag existed.
+    #[serde(default)]
+    pub secret: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

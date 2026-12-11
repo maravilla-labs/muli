@@ -28,6 +28,9 @@ enum PriorityTier {
 message EnvVar {
   string name = 1;
   string value = 2;
+  // The value is a secret and is masked in the job's logs (raw, base64 and
+  // URL-encoded forms; values under 4 characters are not masked).
+  bool secret = 3;
 }
 
 message ResourceSpec {

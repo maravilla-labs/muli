@@ -75,6 +75,7 @@ pub fn submit_request_with_command(image: &str, cmd: Vec<String>) -> SubmitJobRe
         .map(|(i, c)| EnvVar {
             name: format!("CMD_ARG_{i}"),
             value: c,
+            secret: false,
         })
         .collect();
     req

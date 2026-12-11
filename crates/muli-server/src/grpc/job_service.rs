@@ -148,6 +148,7 @@ impl JobServiceImpl {
             .map(|e| core_model::EnvVar {
                 name: e.name,
                 value: e.value,
+                secret: e.secret,
             })
             .collect();
 

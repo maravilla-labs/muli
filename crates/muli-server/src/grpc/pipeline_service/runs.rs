@@ -302,13 +302,20 @@ impl PipelineServiceImpl {
         // provide is current. A secret deleted since the original run keeps its
         // recorded value; that is the deliberate trade-off for not dropping
         // caller-supplied vars on the floor.
+        new_run.secret_env_names = original.secret_env_names.clone();
         new_run.env_vars = match self.pipeline_trigger.as_ref() {
-            Some(trigger_impl) => merge_retry_env(
-                &original.env_vars,
-                trigger_impl
+            Some(trigger_impl) => {
+                let fresh = trigger_impl
                     .resolve_current_env(&caller_tenant, &original.repo_id)
-                    .await,
-            ),
+                    .await;
+                // Everything the stores supply is secret.
+                for name in fresh.keys() {
+                    if !new_run.secret_env_names.contains(name) {
+                        new_run.secret_env_names.push(name.clone());
+                    }
+                }
+                merge_retry_env(&original.env_vars, fresh)
+            }
             None => original.env_vars.clone(),
         };
         // `pipeline.completed` webhooks carry `run.webhook_data`; leaving it empty

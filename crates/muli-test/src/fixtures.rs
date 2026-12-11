@@ -45,6 +45,7 @@ pub fn test_job_spec_with_command(cmd: &str) -> JobSpec {
     spec.env_vars = vec![EnvVar {
         name: "MULI_CMD".to_string(),
         value: cmd.to_string(),
+        secret: false,
     }];
     spec
 }

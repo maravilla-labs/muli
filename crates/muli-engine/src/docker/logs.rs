@@ -16,9 +16,13 @@ use tracing::{debug, error, warn};
 
 use super::client::DockerClient;
 use super::container::{SUBSTEP_FINISH_MARKER, SUBSTEP_START_MARKER};
+use crate::redact::{RedactStream, Redactor};
 
 const DEFAULT_RING_BUFFER_SIZE: usize = 10_000;
 const BROADCAST_CHANNEL_SIZE: usize = 1_024;
+/// How long text held back as a possible secret prefix waits for the next
+/// chunk before it is released.
+const REDACT_IDLE_FLUSH: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A single log line with metadata.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -47,6 +51,9 @@ pub struct LogCollector {
     /// Lines with sequence < flush_offset have already been persisted via `peek_unflushed`.
     flush_offset: Arc<AtomicU64>,
     max_lines: usize,
+    /// Masks secret values in every line before it is buffered, broadcast or
+    /// persisted. Set by whoever knows the job's secrets.
+    redactor: std::sync::RwLock<Option<Arc<Redactor>>>,
 }
 
 impl Default for LogCollector {
@@ -68,7 +75,20 @@ impl LogCollector {
             sequence: Arc::new(AtomicU64::new(0)),
             flush_offset: Arc::new(AtomicU64::new(0)),
             max_lines,
+            redactor: std::sync::RwLock::new(None),
         }
+    }
+
+    /// Mask the redactor's secrets in all lines collected from now on.
+    pub fn set_redactor(&self, redactor: Option<Arc<Redactor>>) {
+        *self.redactor.write().unwrap_or_else(|e| e.into_inner()) = redactor;
+    }
+
+    fn redactor(&self) -> Option<Arc<Redactor>> {
+        self.redactor
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Start streaming logs from a container. Returns a JoinHandle for the background task.
@@ -81,6 +101,7 @@ impl LogCollector {
         let tx = self.tx.clone();
         let sequence = self.sequence.clone();
         let max_lines = self.max_lines;
+        let redactor = self.redactor();
 
         tokio::spawn(async move {
             let options = LogsOptions::<String> {
@@ -94,8 +115,37 @@ impl LogCollector {
 
             let mut stream = docker.inner().logs(&container_id, Some(options));
             let mut current_substep: Option<String> = None;
+            let mut redactors = StreamRedactors::new(redactor.as_ref());
 
-            while let Some(result) = stream.next().await {
+            loop {
+                // Text held back as a possible secret prefix is released if
+                // nothing follows it for a while.
+                let next = if redactors.has_pending() {
+                    match tokio::time::timeout(REDACT_IDLE_FLUSH, stream.next()).await {
+                        Ok(next) => next,
+                        Err(_) => {
+                            for (stream_type, text) in redactors.finish() {
+                                emit_lines(
+                                    &container_id,
+                                    &buffer,
+                                    &tx,
+                                    max_lines,
+                                    parse_output_lines(
+                                        stream_type,
+                                        &text,
+                                        &mut current_substep,
+                                        &sequence,
+                                    ),
+                                )
+                                .await;
+                            }
+                            continue;
+                        }
+                    }
+                } else {
+                    stream.next().await
+                };
+                let Some(result) = next else { break };
                 match result {
                     Ok(output) => {
                         let (stream_type, message) = match output {
@@ -111,24 +161,15 @@ impl LogCollector {
                             _ => continue,
                         };
 
-                        for line in parse_output_lines(
-                            stream_type,
-                            &String::from_utf8_lossy(&message),
-                            &mut current_substep,
-                            &sequence,
-                        ) {
-                            trace_container_line(&container_id, &line);
-
-                            {
-                                let mut buf = buffer.write().await;
-                                if buf.len() >= max_lines {
-                                    buf.pop_front();
-                                }
-                                buf.push_back(line.clone());
-                            }
-
-                            let _ = tx.send(line);
-                        }
+                        let text = redactors.push(stream_type, &String::from_utf8_lossy(&message));
+                        emit_lines(
+                            &container_id,
+                            &buffer,
+                            &tx,
+                            max_lines,
+                            parse_output_lines(stream_type, &text, &mut current_substep, &sequence),
+                        )
+                        .await;
                     }
                     Err(e) => {
                         warn!(
@@ -139,6 +180,17 @@ impl LogCollector {
                         break;
                     }
                 }
+            }
+
+            for (stream_type, text) in redactors.finish() {
+                emit_lines(
+                    &container_id,
+                    &buffer,
+                    &tx,
+                    max_lines,
+                    parse_output_lines(stream_type, &text, &mut current_substep, &sequence),
+                )
+                .await;
             }
 
             debug!(container_id = %container_id, "Log stream ended");
@@ -164,7 +216,10 @@ impl LogCollector {
 
     /// Push a log line from an external source (e.g. a remote agent).
     /// The line's sequence number is preserved as-is; no re-sequencing is applied.
-    pub async fn push_line(&self, line: LogLine) {
+    pub async fn push_line(&self, mut line: LogLine) {
+        if let Some(redactor) = self.redactor() {
+            line.message = redactor.redact(&line.message).into_owned();
+        }
         {
             let mut buf = self.buffer.write().await;
             if buf.len() >= self.max_lines {
@@ -198,6 +253,7 @@ impl LogCollector {
         let mut fetched = Vec::new();
         let mut current_substep: Option<String> = None;
         let fallback_sequence = AtomicU64::new(0);
+        let mut redactors = StreamRedactors::new(self.redactor().as_ref());
 
         while let Some(result) = stream.next().await {
             match result {
@@ -215,9 +271,10 @@ impl LogCollector {
                         _ => continue,
                     };
 
+                    let text = redactors.push(stream_type, &String::from_utf8_lossy(&message));
                     fetched.extend(parse_output_lines(
                         stream_type,
-                        &String::from_utf8_lossy(&message),
+                        &text,
                         &mut current_substep,
                         &fallback_sequence,
                     ));
@@ -233,6 +290,15 @@ impl LogCollector {
                     ));
                 }
             }
+        }
+
+        for (stream_type, text) in redactors.finish() {
+            fetched.extend(parse_output_lines(
+                stream_type,
+                &text,
+                &mut current_substep,
+                &fallback_sequence,
+            ));
         }
 
         let existing = self.snapshot_from(container_log_start_seq).await;
@@ -288,6 +354,77 @@ impl LogCollector {
             .filter(|line| line.sequence >= start_sequence)
             .map(render_overlap_key)
             .collect()
+    }
+}
+
+/// Per-stream (stdout / stderr) secret masking of raw container output.
+struct StreamRedactors {
+    stdout: Option<RedactStream>,
+    stderr: Option<RedactStream>,
+}
+
+impl StreamRedactors {
+    fn new(redactor: Option<&Arc<Redactor>>) -> Self {
+        Self {
+            stdout: redactor.map(Redactor::stream),
+            stderr: redactor.map(Redactor::stream),
+        }
+    }
+
+    fn slot(&mut self, stream: LogStream) -> &mut Option<RedactStream> {
+        match stream {
+            LogStream::Stdout => &mut self.stdout,
+            LogStream::Stderr => &mut self.stderr,
+        }
+    }
+
+    fn push(&mut self, stream: LogStream, text: &str) -> String {
+        match self.slot(stream) {
+            Some(r) => r.push(text),
+            None => text.to_string(),
+        }
+    }
+
+    fn has_pending(&self) -> bool {
+        self.stdout.as_ref().is_some_and(RedactStream::has_pending)
+            || self.stderr.as_ref().is_some_and(RedactStream::has_pending)
+    }
+
+    /// Release anything held back, per stream.
+    fn finish(&mut self) -> Vec<(LogStream, String)> {
+        let mut out = Vec::new();
+        for (stream, slot) in [
+            (LogStream::Stdout, &mut self.stdout),
+            (LogStream::Stderr, &mut self.stderr),
+        ] {
+            if let Some(r) = slot {
+                let rest = r.finish();
+                if !rest.is_empty() {
+                    out.push((stream, rest));
+                }
+            }
+        }
+        out
+    }
+}
+
+async fn emit_lines(
+    container_id: &str,
+    buffer: &RwLock<VecDeque<LogLine>>,
+    tx: &broadcast::Sender<LogLine>,
+    max_lines: usize,
+    lines: Vec<LogLine>,
+) {
+    for line in lines {
+        trace_container_line(container_id, &line);
+        {
+            let mut buf = buffer.write().await;
+            if buf.len() >= max_lines {
+                buf.pop_front();
+            }
+            buf.push_back(line.clone());
+        }
+        let _ = tx.send(line);
     }
 }
 
@@ -429,8 +566,13 @@ mod tests {
 
     use base64::Engine;
 
-    use super::{LogStream, decode_substep_name, overlap_len, parse_output_lines};
+    use super::{
+        LogCollector, LogLine, LogStream, decode_substep_name, overlap_len, parse_output_lines,
+    };
     use crate::docker::container::{SUBSTEP_FINISH_MARKER, SUBSTEP_START_MARKER};
+    use crate::redact::Redactor;
+    use muli_core::job::model::{EnvVar, Job, JobSpec, PriorityTier};
+    use muli_core::resource::limits::ResourceSpec;
 
     #[test]
     fn overlap_detects_full_duplicate_fetch() {
@@ -486,5 +628,108 @@ mod tests {
     #[test]
     fn decode_substep_name_rejects_invalid_base64() {
         assert!(decode_substep_name("%%%").is_none());
+    }
+
+    fn job_with_env(env: &[(&str, &str, bool)]) -> Job {
+        Job::new(JobSpec {
+            deployment_id: "run-1".into(),
+            project_id: "repo-1".into(),
+            workspace_id: "acme-t".into(),
+            tenant_id: "acme-t".into(),
+            runner_image: "alpine:latest".into(),
+            env_vars: env
+                .iter()
+                .map(|(name, value, secret)| EnvVar {
+                    name: name.to_string(),
+                    value: value.to_string(),
+                    secret: *secret,
+                })
+                .collect(),
+            resources: ResourceSpec::default(),
+            priority_tier: PriorityTier::Standard,
+            framework: "pipeline".into(),
+            idempotency_key: None,
+            registry_credentials: None,
+            commands: Vec::new(),
+            substeps: Vec::new(),
+            checkout: None,
+            artifact_downloads: Vec::new(),
+            artifact_upload_paths: Vec::new(),
+            artifact_upload_key: None,
+            pipeline_step_run_id: None,
+        })
+    }
+
+    fn line(sequence: u64, message: &str) -> LogLine {
+        LogLine {
+            sequence,
+            timestamp: chrono::Utc::now(),
+            stream: LogStream::Stdout,
+            message: message.to_string(),
+            substep_name: None,
+            event_type: "line".into(),
+            exit_code: None,
+        }
+    }
+
+    /// What a step that echoes its secret, the secret's base64 and a short
+    /// secret leaves in the buffered, streamed and persisted logs.
+    #[tokio::test]
+    async fn logs_never_carry_secret_values() {
+        let secret = "s3cr3t-token";
+        let encoded = base64::engine::general_purpose::STANDARD.encode(secret);
+        let job = job_with_env(&[
+            ("API_TOKEN", secret, true),
+            ("FLAG", "abc", true),
+            ("REGION", "eu-west", false),
+        ]);
+        let collector = LogCollector::new();
+        collector.set_redactor(Redactor::for_job(&job));
+        let mut live = collector.subscribe();
+
+        for (i, text) in [
+            format!("token={secret}"),
+            format!("auth: {encoded}"),
+            "short=abc".to_string(),
+            "region=eu-west".to_string(),
+        ]
+        .iter()
+        .enumerate()
+        {
+            collector.push_line(line(i as u64, text)).await;
+        }
+
+        // Streamed to a subscriber...
+        let mut streamed = Vec::new();
+        for _ in 0..4 {
+            streamed.push(live.recv().await.unwrap().message);
+        }
+        // ...and what would be persisted.
+        let stored: Vec<String> = collector
+            .drain()
+            .await
+            .into_iter()
+            .map(|l| l.message)
+            .collect();
+        for lines in [&streamed, &stored] {
+            assert_eq!(lines[0], "token=***");
+            assert!(lines[1].starts_with("auth: ") && lines[1].contains("***"));
+            assert!(
+                !lines
+                    .iter()
+                    .any(|l| l.contains(secret) || l.contains(&encoded))
+            );
+            // Too short to mask, and not a secret anyway.
+            assert_eq!(lines[2], "short=abc");
+            assert_eq!(lines[3], "region=eu-west");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_collector_without_a_redactor_changes_nothing() {
+        let collector = LogCollector::new();
+        collector.push_line(line(0, "token=s3cr3t-token")).await;
+        let lines = collector.drain().await;
+        assert_eq!(lines[0].message, "token=s3cr3t-token");
     }
 }

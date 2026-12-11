@@ -276,6 +276,7 @@ impl PipelineTriggerImpl {
             }
         };
 
+        let caller_names: std::collections::HashSet<String> = caller_env.keys().cloned().collect();
         match crate::secret_resolver::resolve_env_vars(
             &self.secret_store,
             &self.org_secret_store,
@@ -288,7 +289,7 @@ impl PipelineTriggerImpl {
         .await
         {
             Ok(env) => {
-                // Names only, never values -- pipeline log output is not redacted.
+                // Names only, never values: the log line itself must not carry them.
                 let mut names: Vec<&str> = env.keys().map(String::as_str).collect();
                 names.sort_unstable();
                 info!(
@@ -298,6 +299,13 @@ impl PipelineTriggerImpl {
                     secrets = %names.join(","),
                     "pipeline trigger: resolved run env"
                 );
+                // What the stores supplied (not the caller) is secret: it is
+                // masked in the run's logs.
+                run.secret_env_names = env
+                    .keys()
+                    .filter(|k| !caller_names.contains(*k))
+                    .cloned()
+                    .collect();
                 run.env_vars = env;
             }
             Err(e) => {
