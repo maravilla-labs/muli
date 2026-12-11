@@ -111,7 +111,7 @@ impl fmt::Display for JobState {
     }
 }
 
-/// Simple status enum matching staticlab's JobStatus for compatibility.
+/// Simple status enum matching the calling platform's JobStatus for compatibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SimpleJobStatus {
     Pending,

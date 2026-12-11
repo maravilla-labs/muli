@@ -51,7 +51,7 @@ pub struct Repository {
     pub default_branch: String,
     /// If set, this repo was forked from the given repo ID.
     pub fork_of: Option<String>,
-    /// Staticlab ObjectId hex of the owner (user or org). Empty string if not set.
+    /// External ObjectId hex of the owner (user or org). Empty string if not set.
     pub owner_id: String,
     pub owner_type: OwnerType,
     pub created_at: DateTime<Utc>,
@@ -239,7 +239,7 @@ pub struct RepositoryCollaborator {
     pub id: String,
     pub tenant_id: String,
     pub repo_id: String,
-    /// Staticlab user ObjectId hex string (external_id in muli UserService).
+    /// External user ObjectId hex string (external_id in muli UserService).
     pub user_id: String,
     pub permissions: Vec<GitPermission>,
     pub created_at: DateTime<Utc>,

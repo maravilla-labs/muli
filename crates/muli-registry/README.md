@@ -165,8 +165,8 @@ are owner, admin or member (viewers may not). Errors are `{"error": "..."}`:
 409 version exists, 413 over 10 MiB compressed / 50 MiB or 5000 files
 unpacked, 400 for any other invalid package. Nothing is ever deleted.
 
-**Public registry** (`luat.registry.maravilla.cloud`): it is the tenant `luat`
-under `MULI_REGISTRY_DOMAIN=registry.maravilla.cloud`. Set it up once
+**Public registry** (`luat.registry.example.com`): it is the tenant `luat`
+under `MULI_REGISTRY_DOMAIN=registry.example.com`. Set it up once
 (gRPC, `x-tenant-id: luat` metadata, plus `authorization: Bearer $MULI_API_KEY`
 when an API key is configured):
 
@@ -174,8 +174,8 @@ when an API key is configured):
 G="grpcurl -plaintext -H x-tenant-id:luat localhost:50051"
 $G -d '{"id":"luat","name":"Luat packages"}' muli.v1.TenantService/CreateTenant
 $G -d '{"tenant_id":"luat","visibility":"public"}' muli.v1.RegistryService/SetRegistryVisibility
-$G -d '{"tenant_id":"luat","handle":"senol","external_id":"senol","email":"..."}' muli.v1.UserService/CreateUser   # → user id
-$G -d '{"tenant_id":"luat","handle":"maravilla","display_name":"Maravilla"}' muli.v1.OrgService/CreateOrg     # → org id
+$G -d '{"tenant_id":"luat","handle":"alice","external_id":"alice","email":"..."}' muli.v1.UserService/CreateUser   # → user id
+$G -d '{"tenant_id":"luat","handle":"acme","display_name":"Acme"}' muli.v1.OrgService/CreateOrg     # → org id
 $G -d '{"tenant_id":"luat","org_id":"<org id>","user_id":"<user id>","role":"ORG_ROLE_OWNER"}' muli.v1.OrgService/AddMember
 $G -d '{"tenant_id":"luat","user_id":"<user id>","permissions":["REGISTRY_PERMISSION_PULL","REGISTRY_PERMISSION_PUSH"],"description":"luat publish"}' \
    muli.v1.RegistryService/CreateRegistryToken                                                                     # → plaintext_token

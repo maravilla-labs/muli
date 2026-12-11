@@ -6,7 +6,7 @@
 //! The contract is `luat/docs/packages.md`. Routes are served at the root of
 //! a tenant's registry host, the same tenant-by-Host mechanism the other
 //! formats use (`{tenant}.{MULI_REGISTRY_DOMAIN}`), so the public registry
-//! `luat.registry.maravilla.cloud` is simply the tenant `luat`:
+//! `luat.registry.example.com` is simply the tenant `luat`:
 //!
 //! ```text
 //! GET    /index/@{scope}/{name}                              NDJSON index (ETag)

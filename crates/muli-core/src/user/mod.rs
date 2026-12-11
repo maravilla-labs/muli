@@ -14,7 +14,7 @@ pub struct TenantUser {
     pub tenant_id: String,
     /// Unique handle within the tenant (maps to repo namespace).
     pub handle: String,
-    /// External ID from the calling platform (e.g., staticlab user ObjectId).
+    /// External ID from the calling platform (e.g., a user ObjectId).
     pub external_id: String,
     pub email: String,
     pub created_at: DateTime<Utc>,
@@ -131,15 +131,15 @@ mod tests {
     fn tenant_user_new_sets_defaults() {
         let user = TenantUser::new(
             "tenant-1".into(),
-            "senol".into(),
+            "alice".into(),
             "ext-abc123".into(),
-            "senol@example.com".into(),
+            "alice@example.com".into(),
         );
         assert!(!user.id.is_empty());
         assert_eq!(user.tenant_id, "tenant-1");
-        assert_eq!(user.handle, "senol");
+        assert_eq!(user.handle, "alice");
         assert_eq!(user.external_id, "ext-abc123");
-        assert_eq!(user.email, "senol@example.com");
+        assert_eq!(user.email, "alice@example.com");
         assert!(!user.suspended);
         assert!(user.suspended_at.is_none());
     }

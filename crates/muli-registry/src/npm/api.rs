@@ -123,7 +123,7 @@ async fn handle_publish(
     // Process each attachment (tarball) with per-tarball quota reservation
     for (filename, attachment) in &publish_req.attachments {
         // npm/pnpm key scoped attachments by the full package name, e.g.
-        // "@solutas/shared-protocol-0.0.1.tgz". Strip the scope so the stored
+        // "@acme/shared-protocol-0.0.1.tgz". Strip the scope so the stored
         // filename is the unscoped basename ("shared-protocol-0.0.1.tgz") that
         // the read step and tarball URL below both expect — and so it passes
         // the path-component validation in store_tarball (which rejects '/').

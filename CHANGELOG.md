@@ -283,13 +283,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
-- **Maven `_list` artifact-level metadata** — the v0.4.19 fix still mis-parsed coordinates because muli writes a `maven-metadata.xml` (+ checksums) at the *artifact* level, so the "version dir contains files" check still matched the artifact dir and stopped one level too shallow. A directory now counts as a version only if it holds a real artifact file (jar/pom/module/…), excluding `maven-metadata.xml` and `.sha1/.md5/.sha256/.sha512/.asc` sidecars — yielding the correct `solutas:shared-protocol:0.0.2`.
+- **Maven `_list` artifact-level metadata** — the v0.4.19 fix still mis-parsed coordinates because muli writes a `maven-metadata.xml` (+ checksums) at the *artifact* level, so the "version dir contains files" check still matched the artifact dir and stopped one level too shallow. A directory now counts as a version only if it holds a real artifact file (jar/pom/module/…), excluding `maven-metadata.xml` and `.sha1/.md5/.sha256/.sha512/.asc` sidecars — yielding the correct `acme:shared-protocol:0.0.2`.
 
 ## [0.4.19] - 2026-05-27
 
 ### Fixed
 
-- **Registry catalog listing (npm + Maven)** — the package-list/search endpoints returned wrong metadata (the per-tarball/per-artifact data was fine). npm `GET /-/v1/search` hardcoded `version: "0.0.0"` and an empty description instead of reading each packument; it now surfaces the real `dist-tags.latest` (falling back to the highest version key) and description. Maven `GET /-/maven/_list` mis-parsed coordinates — it counted any subdirectory as a "version" without checking it held files, stopping one level too shallow (reporting `group_id:"", artifact_id:"solutas", version:"shared-protocol"` for `solutas/shared-protocol/0.0.2/`); it now only treats a directory as a version when it actually contains files, yielding the correct `solutas:shared-protocol:0.0.2`.
+- **Registry catalog listing (npm + Maven)** — the package-list/search endpoints returned wrong metadata (the per-tarball/per-artifact data was fine). npm `GET /-/v1/search` hardcoded `version: "0.0.0"` and an empty description instead of reading each packument; it now surfaces the real `dist-tags.latest` (falling back to the highest version key) and description. Maven `GET /-/maven/_list` mis-parsed coordinates — it counted any subdirectory as a "version" without checking it held files, stopping one level too shallow (reporting `group_id:"", artifact_id:"acme", version:"shared-protocol"` for `acme/shared-protocol/0.0.2/`); it now only treats a directory as a version when it actually contains files, yielding the correct `acme:shared-protocol:0.0.2`.
 
 ## [0.4.18] - 2026-05-26
 
@@ -348,7 +348,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
-- **Pipeline `webhook:` YAML field** — pipelines can now declare a top-level `webhook:` block with arbitrary key-value data (e.g. `deploy: true`). Muli passes this data through in `pipeline.started` and `pipeline.completed` webhook payloads without interpreting it, allowing consumers like Flightdeck to react to pipeline intent.
+- **Pipeline `webhook:` YAML field** — pipelines can now declare a top-level `webhook:` block with arbitrary key-value data (e.g. `deploy: true`). Muli passes this data through in `pipeline.started` and `pipeline.completed` webhook payloads without interpreting it, allowing consumers like the calling platform to react to pipeline intent.
 - **Artifact metadata in pipeline webhooks** — `pipeline.completed` webhook payloads now include an `artifacts` array with id, name, step_name, and size_bytes for each artifact produced by the run, saving consumers a round-trip gRPC call.
 - **`webhook_data` on PipelineRun** — the parsed `webhook:` block from the pipeline YAML is captured at run creation time on the `PipelineRun` model, ensuring webhook payloads reflect the config that was active when the run started.
 
@@ -385,8 +385,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
-- **Issue activity access in Flightdeck** — issue activity feeds are no longer incorrectly blocked when time tracking is disabled; the endpoint now follows normal issue access rules.
-- **Pipeline detail live completion state** — Flightdeck now refreshes the selected run when the live substep stream finishes, so the last running job settles to its terminal state without a manual reload.
+- **Issue activity access in the calling platform** — issue activity feeds are no longer incorrectly blocked when time tracking is disabled; the endpoint now follows normal issue access rules.
+- **Pipeline detail live completion state** — the calling platform now refreshes the selected run when the live substep stream finishes, so the last running job settles to its terminal state without a manual reload.
 - **Code view pipeline linking and live status freshness** — the code view badge now links to the correct run detail path and refreshes on reconnect, while project overview pages revalidate on pipeline SSE events so the latest build state stays in sync.
 - **Issue readability and progress freshness** — issue comments/activity render with denser, higher-contrast styling, and milestone/sprint endpoints refresh aggregate counts before returning dashboard progress data.
 
@@ -557,11 +557,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
-- **SSH clone/push broken after auth changes** — removed `UserStore` workaround from SSH server that resolved `external_id` for ACL checks. The proper fix is on the flightdeck side: all API calls now use muli-internal UUIDs instead of mixing StaticLab ObjectIds with muli UUIDs, so the per-repo ACL comparisons match correctly.
+- **SSH clone/push broken after auth changes** — removed `UserStore` workaround from SSH server that resolved `external_id` for ACL checks. The proper fix is on the calling platform side: all API calls now use muli-internal UUIDs instead of mixing external ObjectIds with muli UUIDs, so the per-repo ACL comparisons match correctly.
 
 ### Removed
 
-- `user_store` field from `SshServer` and `SshSessionHandler` — no longer needed since flightdeck now sends muli UUIDs for all collaborator and owner operations.
+- `user_store` field from `SshServer` and `SshSessionHandler` — no longer needed since the calling platform now sends muli UUIDs for all collaborator and owner operations.
 
 ## [0.2.2] - 2026-03-16
 

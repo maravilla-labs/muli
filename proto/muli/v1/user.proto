@@ -33,7 +33,7 @@ message TenantUser {
   string tenant_id = 2;
   // Unique handle within the tenant (maps to repo namespace).
   string handle = 3;
-  // External ID from the calling platform (e.g., staticlab user ObjectId).
+  // External ID from the calling platform (e.g., a user ObjectId).
   string external_id = 4;
   string email = 5;
   Timestamp created_at = 6;

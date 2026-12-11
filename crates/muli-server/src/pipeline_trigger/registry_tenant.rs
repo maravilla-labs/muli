@@ -75,21 +75,21 @@ mod tests {
 
     #[test]
     fn org_repo_with_flag_on_uses_org_handle() {
-        let r = repo(OwnerType::Organization, "solutas");
-        assert_eq!(registry_tenant_for(true, "local", &r), "solutas");
+        let r = repo(OwnerType::Organization, "acme");
+        assert_eq!(registry_tenant_for(true, "local", &r), "acme");
     }
 
     #[test]
     fn user_repo_uses_shared_git_tenant() {
-        let r = repo(OwnerType::User, "labertasch");
+        let r = repo(OwnerType::User, "alice");
         assert_eq!(registry_tenant_for(true, "local", &r), "local");
     }
 
     #[test]
     fn flag_off_always_uses_git_tenant() {
-        let org = repo(OwnerType::Organization, "solutas");
+        let org = repo(OwnerType::Organization, "acme");
         assert_eq!(registry_tenant_for(false, "local", &org), "local");
-        let user = repo(OwnerType::User, "labertasch");
+        let user = repo(OwnerType::User, "alice");
         assert_eq!(registry_tenant_for(false, "local", &user), "local");
     }
 }

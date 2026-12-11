@@ -6,7 +6,7 @@
 use super::limits::ResourceSpec;
 
 /// Get default resource limits for a given framework.
-/// Ported from staticlab's K8sJobManager::get_framework_defaults.
+/// Defaults carried over from the calling platform's Kubernetes job manager.
 pub fn get_framework_defaults(framework: &str) -> ResourceSpec {
     match framework.to_lowercase().as_str() {
         "nextjs" | "next" => ResourceSpec {
