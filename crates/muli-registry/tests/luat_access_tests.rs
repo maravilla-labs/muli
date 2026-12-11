@@ -24,7 +24,7 @@ async fn me_returns_user_and_publishable_scopes() {
     assert_eq!(status, 200);
     assert_eq!(
         json(&body),
-        serde_json::json!({"user": "alice", "scopes": ["acme", "alice", "maravilla"]})
+        serde_json::json!({"user": "alice", "scopes": ["acme", "alice", "globex"]})
     );
     // A viewer of acme may not publish there.
     assert_eq!(

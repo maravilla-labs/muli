@@ -112,7 +112,7 @@ async fn publish_is_limited_to_owned_scopes() {
 
     // Member, owner and personal scopes are fine.
     reg.publish_ok("@acme/ui", "1.0.0").await;
-    reg.publish_ok("@maravilla/core", "0.1.0").await;
+    reg.publish_ok("@globex/core", "0.1.0").await;
     reg.publish_ok("@alice/tools", "0.1.0").await;
     let (status, _, _) = reg
         .publish(Some(BOB), "@bob/x", "1.0.0", simple("@bob/x", "1.0.0"))

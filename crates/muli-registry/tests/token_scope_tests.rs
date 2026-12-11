@@ -69,12 +69,12 @@ fn npm_search_names(reply: &Reply) -> Vec<String> {
 /// tokens.
 async fn seeded() -> LuatRegistry {
     let reg = registry().await;
-    for name in ["@acme/x", "@maravilla/y", "ui-kit", "other-lib"] {
+    for name in ["@acme/x", "@globex/y", "ui-kit", "other-lib"] {
         let (status, _, body) = npm_publish(&reg, UNBOUND, name).await;
         assert_eq!(status, 200, "{name}: {}", String::from_utf8_lossy(&body));
     }
     reg.publish_ok("@acme/x", "1.0.0").await;
-    reg.publish_ok("@maravilla/y", "1.0.0").await;
+    reg.publish_ok("@globex/y", "1.0.0").await;
     reg
 }
 
@@ -88,23 +88,18 @@ async fn namespace_scoped_token_reads_and_publishes_only_its_namespace_on_npm() 
         get(&reg, ACME_SCOPED, &tarball_path("@acme/x")).await.0,
         200
     );
-    assert_eq!(get(&reg, ACME_SCOPED, "/-/npm/@maravilla/y").await.0, 403);
+    assert_eq!(get(&reg, ACME_SCOPED, "/-/npm/@globex/y").await.0, 403);
     assert_eq!(
-        get(&reg, ACME_SCOPED, &tarball_path("@maravilla/y"))
-            .await
-            .0,
+        get(&reg, ACME_SCOPED, &tarball_path("@globex/y")).await.0,
         403
     );
     // Unscoped names and look-alike namespaces are outside `@acme`.
     assert_eq!(get(&reg, ACME_SCOPED, "/-/npm/ui-kit").await.0, 403);
     assert_eq!(get(&reg, ACME_SCOPED, "/-/npm/@acme-evil/x").await.0, 403);
     // An encoded slash cannot smuggle another namespace past the scope.
-    assert_eq!(get(&reg, ACME_SCOPED, "/-/npm/@maravilla%2fy").await.0, 403);
+    assert_eq!(get(&reg, ACME_SCOPED, "/-/npm/@globex%2fy").await.0, 403);
     // The refusal does not depend on the package existing.
-    assert_eq!(
-        get(&reg, ACME_SCOPED, "/-/npm/@maravilla/nope").await.0,
-        403
-    );
+    assert_eq!(get(&reg, ACME_SCOPED, "/-/npm/@globex/nope").await.0, 403);
 
     // Search never lists what the token may not read.
     let search = get(&reg, ACME_SCOPED, "/-/v1/search?text=&size=50").await;
@@ -113,9 +108,9 @@ async fn namespace_scoped_token_reads_and_publishes_only_its_namespace_on_npm() 
 
     // Publish: its own namespace works, another does not and writes nothing.
     assert_eq!(npm_publish(&reg, ACME_SCOPED, "@acme/z").await.0, 200);
-    assert_eq!(npm_publish(&reg, ACME_SCOPED, "@maravilla/z").await.0, 403);
+    assert_eq!(npm_publish(&reg, ACME_SCOPED, "@globex/z").await.0, 403);
     assert_eq!(npm_publish(&reg, ACME_SCOPED, "plain").await.0, 403);
-    assert_eq!(get(&reg, UNBOUND, "/-/npm/@maravilla/z").await.0, 404);
+    assert_eq!(get(&reg, UNBOUND, "/-/npm/@globex/z").await.0, 404);
     assert_eq!(get(&reg, UNBOUND, "/-/npm/plain").await.0, 404);
     assert_eq!(get(&reg, UNBOUND, "/-/npm/@acme/z").await.0, 200);
 }
@@ -131,10 +126,10 @@ async fn namespace_scoped_token_reads_and_publishes_only_its_namespace_on_luat()
         "/api/v1/packages/@acme/x/1.0.0/download",
     ] {
         assert_eq!(get(&reg, ACME_SCOPED, path).await.0, 200, "{path}");
-        let other = path.replace("@acme/x", "@maravilla/y");
+        let other = path.replace("@acme/x", "@globex/y");
         assert_eq!(get(&reg, ACME_SCOPED, &other).await.0, 403, "{other}");
         // The refusal is the scope's, not a missing package.
-        let missing = path.replace("@acme/x", "@maravilla/nope");
+        let missing = path.replace("@acme/x", "@globex/nope");
         assert_eq!(get(&reg, ACME_SCOPED, &missing).await.0, 403, "{missing}");
     }
 
@@ -154,15 +149,15 @@ async fn namespace_scoped_token_reads_and_publishes_only_its_namespace_on_luat()
     let (status, _, _) = reg
         .publish(
             Some(ACME_SCOPED),
-            "@maravilla/z",
+            "@globex/z",
             "1.0.0",
-            tarball::simple("@maravilla/z", "1.0.0"),
+            tarball::simple("@globex/z", "1.0.0"),
         )
         .await;
     assert_eq!(status, 403);
-    assert_eq!(get(&reg, ALICE, "/index/@maravilla/z").await.0, 404);
+    assert_eq!(get(&reg, ALICE, "/index/@globex/z").await.0, 404);
     // Alice's unscoped token still can; the scoped one publishes in scope.
-    reg.publish_ok("@maravilla/z", "1.0.0").await;
+    reg.publish_ok("@globex/z", "1.0.0").await;
     let (status, _, _) = reg
         .publish(
             Some(ACME_SCOPED),
@@ -175,7 +170,7 @@ async fn namespace_scoped_token_reads_and_publishes_only_its_namespace_on_luat()
 
     // Yank follows the same scope.
     assert_eq!(
-        reg.yank(Some(ACME_SCOPED), "@maravilla/y", "1.0.0", true)
+        reg.yank(Some(ACME_SCOPED), "@globex/y", "1.0.0", true)
             .await
             .0,
         403
@@ -205,19 +200,16 @@ async fn unscoped_tokens_still_read_and_publish_everywhere() {
     let reg = seeded().await;
     for token in [ALICE, UNBOUND] {
         assert_eq!(get(&reg, token, "/-/npm/@acme/x").await.0, 200);
-        assert_eq!(get(&reg, token, "/-/npm/@maravilla/y").await.0, 200);
-        assert_eq!(get(&reg, token, "/index/@maravilla/y").await.0, 200);
+        assert_eq!(get(&reg, token, "/-/npm/@globex/y").await.0, 200);
+        assert_eq!(get(&reg, token, "/index/@globex/y").await.0, 200);
     }
     let search = get(&reg, UNBOUND, "/-/v1/search?text=&size=50").await;
     let mut names = npm_search_names(&search);
     names.sort();
-    assert_eq!(
-        names,
-        vec!["@acme/x", "@maravilla/y", "other-lib", "ui-kit"]
-    );
+    assert_eq!(names, vec!["@acme/x", "@globex/y", "other-lib", "ui-kit"]);
     let luat = json(&get(&reg, ALICE, "/api/v1/packages?per_page=50").await.2);
     assert_eq!(luat["total"], 2);
-    assert_eq!(npm_publish(&reg, UNBOUND, "@maravilla/z").await.0, 200);
+    assert_eq!(npm_publish(&reg, UNBOUND, "@globex/z").await.0, 200);
 }
 
 #[tokio::test]

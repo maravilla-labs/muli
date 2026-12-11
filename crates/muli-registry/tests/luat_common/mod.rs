@@ -7,7 +7,7 @@
 //!
 //! | token       | user  | permissions      | may publish to                 |
 //! |-------------|-------|------------------|--------------------------------|
-//! | `alice`     | alice | pull+push        | alice, acme (member), maravilla (owner) |
+//! | `alice`     | alice | pull+push        | alice, acme (member), globex (owner) |
 //! | `bob`       | bob   | pull+push        | bob (viewer of acme: no)       |
 //! | `alice_ro`  | alice | pull             | nothing (no push permission)   |
 //! | `unbound`   | —     | pull+push+admin  | nothing (not bound to a user)  |
@@ -114,18 +114,18 @@ impl LuatRegistry {
             users.create_user(u).await.unwrap();
         }
         let acme = Organization::new(TENANT.into(), "acme".into(), "Acme".into(), String::new());
-        let maravilla = Organization::new(
+        let globex = Organization::new(
             TENANT.into(),
-            "maravilla".into(),
-            "Maravilla".into(),
+            "globex".into(),
+            "Globex".into(),
             String::new(),
         );
         orgs.create_org(&acme).await.unwrap();
-        orgs.create_org(&maravilla).await.unwrap();
+        orgs.create_org(&globex).await.unwrap();
         for (org, u, role) in [
             (&acme, &alice, OrgRole::Member),
             (&acme, &bob, OrgRole::Viewer),
-            (&maravilla, &alice, OrgRole::Owner),
+            (&globex, &alice, OrgRole::Owner),
         ] {
             members
                 .add_member(&OrgMember::new(org.id.clone(), u.id.clone(), role))

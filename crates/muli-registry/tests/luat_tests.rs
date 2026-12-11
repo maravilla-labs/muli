@@ -203,7 +203,7 @@ async fn search_and_listing() {
     for (name, desc, kw) in [
         ("@acme/ui", "Cards and buttons", "components"),
         ("@acme/icons", "SVG icon set", "graphics"),
-        ("@maravilla/forms", "Form helpers", "Input"),
+        ("@globex/forms", "Form helpers", "Input"),
     ] {
         let tgz = luat_common::tarball::with_toml(&toml(name, desc, kw), &[]);
         assert_eq!(reg.publish(Some(ALICE), name, "1.0.0", tgz).await.0, 201);
@@ -223,7 +223,7 @@ async fn search_and_listing() {
     assert_eq!(json(&body)["total"], 3);
     assert_eq!(
         names(&body),
-        ["@maravilla/forms", "@acme/icons", "@acme/ui"]
+        ["@globex/forms", "@acme/icons", "@acme/ui"]
     );
     let first = &json(&body)["packages"][0];
     assert_eq!(first["description"], "Form helpers");
@@ -240,7 +240,7 @@ async fn search_and_listing() {
     );
     assert_eq!(
         names(&reg.get("/api/v1/packages?q=input").await.2),
-        ["@maravilla/forms"]
+        ["@globex/forms"]
     );
     assert_eq!(
         json(&reg.get("/api/v1/packages?q=acme").await.2)["total"],
