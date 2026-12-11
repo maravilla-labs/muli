@@ -77,6 +77,9 @@ pub struct RegistryServiceImpl {
     pub user_store: Arc<dyn UserStore>,
     /// Registry storage root, for namespace moves.
     pub registry_root: std::path::PathBuf,
+    /// Shared move locks, so every registry process refuses writes to the
+    /// namespace being moved.
+    pub namespace_locks: Arc<dyn muli_core::traits::NamespaceLockStore>,
 }
 
 impl RegistryServiceImpl {
@@ -478,6 +481,7 @@ impl RegistryService for RegistryServiceImpl {
             &req.namespace,
             req.dry_run,
             Some(self.quota_store.clone()),
+            Some(self.namespace_locks.clone()),
         )
         .await
         .map_err(|e| match e {
@@ -533,6 +537,7 @@ mod tests {
             visibility_store: Arc::new(MemoryRegistryVisibilityStore::new()),
             user_store: Arc::new(MemoryUserStore::new()),
             registry_root: std::env::temp_dir().join("muli-registry-service-tests"),
+            namespace_locks: Arc::new(muli_store::memory::MemoryNamespaceLockStore::new()),
         }
     }
 

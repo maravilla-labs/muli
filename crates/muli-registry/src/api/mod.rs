@@ -38,6 +38,15 @@ pub struct RegistryConfig {
     pub luat: Option<crate::luat::LuatConfig>,
 }
 
+/// Layer the shared namespace-lock store onto a finished registry router, so
+/// publishes, yanks and deploys see locks held by a move on any process.
+pub fn with_namespace_locks(
+    router: Router,
+    store: Arc<dyn muli_core::traits::NamespaceLockStore>,
+) -> Router {
+    router.layer(axum::Extension(store))
+}
+
 /// Create the registry router with OCI and optionally npm/cargo sub-routers.
 pub fn registry_router(
     storage: Arc<FilesystemStorage>,

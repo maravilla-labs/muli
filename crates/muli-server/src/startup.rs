@@ -391,12 +391,15 @@ async fn start_registry(
                 org_member_store: stores.org_member_store.clone(),
             }),
     };
-    let registry_router = muli_registry::registry_router(
-        registry_storage,
-        Some(registry_auth),
-        tenant_config,
-        Some(tenant_quota_store.clone()),
-        registry_config,
+    let registry_router = muli_registry::api::with_namespace_locks(
+        muli_registry::registry_router(
+            registry_storage,
+            Some(registry_auth),
+            tenant_config,
+            Some(tenant_quota_store.clone()),
+            registry_config,
+        ),
+        stores.namespace_lock_store.clone(),
     );
 
     let registry_addr = format!("0.0.0.0:{}", config.registry_port);

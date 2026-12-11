@@ -37,6 +37,7 @@ pub(crate) struct Stores {
     pub agent_registry: Arc<muli_store::sqlite::SqliteAgentStore>,
     pub registry_token_store: Arc<dyn RegistryTokenStore>,
     pub registry_visibility_store: Arc<dyn RegistryVisibilityStore>,
+    pub namespace_lock_store: Arc<dyn muli_core::traits::NamespaceLockStore>,
     pub tenant_quota_store: Arc<dyn TenantQuotaStore>,
     pub git_token_store: Arc<dyn GitTokenStore>,
     pub repo_store: Arc<dyn RepositoryStore>,
@@ -98,6 +99,9 @@ pub(crate) async fn init_stores(config: &ServerConfig) -> anyhow::Result<Stores>
         agent_registry: Arc::new(muli_store::sqlite::SqliteAgentStore::new(factory.clone())),
         registry_token_store: Arc::new(SqliteRegistryTokenStore::new(factory.clone())),
         registry_visibility_store: Arc::new(SqliteRegistryVisibilityStore::new(factory.clone())),
+        namespace_lock_store: Arc::new(muli_store::sqlite::SqliteNamespaceLockStore::new(
+            factory.clone(),
+        )),
         tenant_quota_store: Arc::new(SqliteTenantQuotaStore::new(factory.clone())),
         git_token_store: Arc::new(SqliteGitTokenStore::new(factory.clone())),
         repo_store: Arc::new(SqliteRepositoryStore::new(factory.clone())),

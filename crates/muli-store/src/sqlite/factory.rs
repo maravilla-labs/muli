@@ -105,6 +105,15 @@ CREATE TABLE IF NOT EXISTS tenant_quotas (
   current_usage_bytes INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS namespace_locks (
+  tenant_id TEXT NOT NULL,
+  namespace TEXT NOT NULL,
+  scope_only INTEGER NOT NULL DEFAULT 0,
+  holder TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  PRIMARY KEY (tenant_id, namespace, holder)
+);
+
 CREATE TABLE IF NOT EXISTS registry_visibility (
   tenant_id TEXT PRIMARY KEY,
   visibility TEXT NOT NULL

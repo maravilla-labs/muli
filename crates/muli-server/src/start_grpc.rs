@@ -95,6 +95,7 @@ pub(crate) async fn start_grpc(
         visibility_store: stores.registry_visibility_store.clone(),
         user_store: stores.user_store.clone(),
         registry_root: config.effective_registry_root(),
+        namespace_locks: stores.namespace_lock_store.clone(),
     };
 
     let repo_service = Arc::new(

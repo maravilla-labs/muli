@@ -123,6 +123,7 @@ const TENANT_SCOPED_GLOBAL_TABLES: &[&str] = &[
     "registry_tokens",
     "tenant_quotas",
     "registry_visibility",
+    "namespace_locks",
     "ssh_key_fingerprints",
     "global_git_tokens",
     "tenant_limits",

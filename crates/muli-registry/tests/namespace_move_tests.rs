@@ -179,7 +179,7 @@ async fn dry_run_lists_every_format_and_changes_nothing() {
     let _serial = SERIAL.lock().await;
     let reg = seeded().await;
     let before = (snapshot(root(&reg), TENANT), snapshot(root(&reg), TARGET));
-    let report = move_namespace(root(&reg), TENANT, TARGET, "acme", true, None)
+    let report = move_namespace(root(&reg), TENANT, TARGET, "acme", true, None, None)
         .await
         .unwrap();
     assert!(report.dry_run);
@@ -198,7 +198,7 @@ async fn dry_run_lists_every_format_and_changes_nothing() {
         (snapshot(root(&reg), TENANT), snapshot(root(&reg), TARGET))
     );
     // A scope-only namespace skips Maven.
-    let report = move_namespace(root(&reg), TENANT, TARGET, "@acme", true, None)
+    let report = move_namespace(root(&reg), TENANT, TARGET, "@acme", true, None, None)
         .await
         .unwrap();
     assert_eq!(names(&report), vec!["luat @acme/x", "npm @acme/x"]);
@@ -226,9 +226,17 @@ async fn move_keeps_every_byte_and_leaves_other_namespaces_alone() {
         .map(|(p, d)| (p.clone(), d.clone()))
         .collect();
 
-    let report = move_namespace(root(&reg), TENANT, TARGET, "acme", false, Some(q.clone()))
-        .await
-        .unwrap();
+    let report = move_namespace(
+        root(&reg),
+        TENANT,
+        TARGET,
+        "acme",
+        false,
+        Some(q.clone()),
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         names(&report),
         vec!["luat @acme/x", "maven acme.tools:lib", "npm @acme/x"]
@@ -270,9 +278,17 @@ async fn rerun_moves_nothing() {
     let _serial = SERIAL.lock().await;
     let reg = seeded().await;
     let q = quota().await;
-    move_namespace(root(&reg), TENANT, TARGET, "acme", false, Some(q.clone()))
-        .await
-        .unwrap();
+    move_namespace(
+        root(&reg),
+        TENANT,
+        TARGET,
+        "acme",
+        false,
+        Some(q.clone()),
+        None,
+    )
+    .await
+    .unwrap();
     let after_first = (
         snapshot(root(&reg), TENANT),
         snapshot(root(&reg), TARGET),
@@ -282,9 +298,17 @@ async fn rerun_moves_nothing() {
             .unwrap()
             .current_usage_bytes,
     );
-    let again = move_namespace(root(&reg), TENANT, TARGET, "acme", false, Some(q.clone()))
-        .await
-        .unwrap();
+    let again = move_namespace(
+        root(&reg),
+        TENANT,
+        TARGET,
+        "acme",
+        false,
+        Some(q.clone()),
+        None,
+    )
+    .await
+    .unwrap();
     assert!(again.packages.is_empty());
     assert_eq!(again.bytes_moved, 0);
     assert_eq!(
@@ -313,9 +337,17 @@ async fn conflict_refuses_everything_and_changes_nothing() {
     let before = (snapshot(root(&reg), TENANT), snapshot(root(&reg), TARGET));
     let q = quota().await;
     q.update_usage(TENANT, 5_000).await.unwrap();
-    let err = move_namespace(root(&reg), TENANT, TARGET, "acme", false, Some(q.clone()))
-        .await
-        .unwrap_err();
+    let err = move_namespace(
+        root(&reg),
+        TENANT,
+        TARGET,
+        "acme",
+        false,
+        Some(q.clone()),
+        None,
+    )
+    .await
+    .unwrap_err();
     match err {
         MoveError::Conflict(list) => assert_eq!(list, vec!["npm @acme/x"]),
         other => panic!("expected a conflict, got {other}"),
@@ -343,7 +375,7 @@ async fn conflict_refuses_everything_and_changes_nothing() {
     );
     // A dry run reports the same conflict.
     assert!(matches!(
-        move_namespace(root(&reg), TENANT, TARGET, "acme", true, None).await,
+        move_namespace(root(&reg), TENANT, TARGET, "acme", true, None, None).await,
         Err(MoveError::Conflict(_))
     ));
 }
@@ -365,9 +397,17 @@ async fn an_interrupted_move_is_finished_by_the_next_run() {
         .sum();
 
     let q = quota().await;
-    let report = move_namespace(root(&reg), TENANT, TARGET, "@acme", false, Some(q.clone()))
-        .await
-        .unwrap();
+    let report = move_namespace(
+        root(&reg),
+        TENANT,
+        TARGET,
+        "@acme",
+        false,
+        Some(q.clone()),
+        None,
+    )
+    .await
+    .unwrap();
     let npm = report.packages.iter().find(|p| p.format == "npm").unwrap();
     assert_eq!(npm.outcome, Outcome::AlreadyInTarget);
     assert!(!src.exists());
@@ -400,7 +440,7 @@ async fn invalid_requests_are_refused() {
     ] {
         assert!(
             matches!(
-                move_namespace(r, source, target, ns, false, None).await,
+                move_namespace(r, source, target, ns, false, None, None).await,
                 Err(MoveError::InvalidInput(_))
             ),
             "{source:?} {target:?} {ns:?}"
@@ -417,7 +457,7 @@ async fn writes_to_a_namespace_are_refused_while_it_is_moved_and_work_afterwards
     let _serial = SERIAL.lock().await;
     let reg = seeded().await;
 
-    let guard = begin_move(TENANT, "acme", false, Duration::from_secs(1))
+    let guard = begin_move(None, TENANT, "acme", false, Duration::from_secs(1))
         .await
         .unwrap();
 
@@ -439,7 +479,7 @@ async fn writes_to_a_namespace_are_refused_while_it_is_moved_and_work_afterwards
     assert_eq!(status, 423);
     // A second move of the same namespace is refused too.
     assert!(
-        begin_move(TENANT, "acme", true, Duration::from_millis(50))
+        begin_move(None, TENANT, "acme", true, Duration::from_millis(50))
             .await
             .is_err()
     );
@@ -451,14 +491,20 @@ async fn writes_to_a_namespace_are_refused_while_it_is_moved_and_work_afterwards
         maven_put_status(&reg, "other/tools/lib/2.0.0/lib-2.0.0.jar", b"jar").await;
     assert!(status.is_success());
     drop(
-        begin_move("another-tenant", "acme", false, Duration::from_secs(1))
-            .await
-            .unwrap(),
+        begin_move(
+            None,
+            "another-tenant",
+            "acme",
+            false,
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap(),
     );
 
     // A scope-only move leaves Maven groups alone.
     drop(guard);
-    let scope_only = begin_move(TENANT, "acme", true, Duration::from_secs(1))
+    let scope_only = begin_move(None, TENANT, "acme", true, Duration::from_secs(1))
         .await
         .unwrap();
     let (status, _, _) = maven_put_status(&reg, "acme/tools/lib/2.0.0/lib-2.0.0.jar", b"jar").await;
@@ -495,7 +541,7 @@ async fn a_move_waits_for_writes_in_flight_and_holds_the_lock_while_it_runs() {
     // and releases the namespace again.
     let writer = begin_write(TENANT, Target::Scope("acme".into())).unwrap();
     assert!(
-        begin_move(TENANT, "acme", false, Duration::from_millis(100))
+        begin_move(None, TENANT, "acme", false, Duration::from_millis(100))
             .await
             .is_err()
     );
@@ -504,9 +550,184 @@ async fn a_move_waits_for_writes_in_flight_and_holds_the_lock_while_it_runs() {
 
     // The move holds the lock for its whole run: a publish started while the
     // files are being copied is refused, and afterwards the target accepts it.
-    let report = move_namespace(root(&reg), TENANT, TARGET, "acme", false, None)
+    let report = move_namespace(root(&reg), TENANT, TARGET, "acme", false, None, None)
         .await
         .unwrap();
     assert_eq!(report.packages.len(), 3);
     assert!(begin_write(TENANT, Target::Scope("acme".into())).is_ok());
+}
+
+/// A lock store that cannot be read.
+#[derive(Debug)]
+struct BrokenLocks;
+
+#[async_trait::async_trait]
+impl muli_core::traits::NamespaceLockStore for BrokenLocks {
+    async fn try_acquire(
+        &self,
+        _: &muli_core::registry::namespace_lock::NamespaceLock,
+    ) -> muli_core::error::Result<bool> {
+        Err(muli_core::error::MuliError::Storage("down".into()))
+    }
+    async fn renew(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: chrono::DateTime<chrono::Utc>,
+    ) -> muli_core::error::Result<bool> {
+        Err(muli_core::error::MuliError::Storage("down".into()))
+    }
+    async fn release(&self, _: &str, _: &str, _: &str) -> muli_core::error::Result<()> {
+        Ok(())
+    }
+    async fn active(
+        &self,
+        _: &str,
+    ) -> muli_core::error::Result<Vec<muli_core::registry::namespace_lock::NamespaceLock>> {
+        Err(muli_core::error::MuliError::Storage("down".into()))
+    }
+}
+
+#[tokio::test]
+async fn a_lock_row_written_by_another_process_blocks_writes_here() {
+    use chrono::{Duration as Chrono, Utc};
+    use muli_core::registry::namespace_lock::NamespaceLock;
+    use muli_core::traits::NamespaceLockStore;
+    use muli_store::memory::MemoryNamespaceLockStore;
+
+    let _serial = SERIAL.lock().await;
+    let store = Arc::new(MemoryNamespaceLockStore::new());
+    let reg = seeded().await.with_locks(store.clone());
+
+    // Another process (a different holder) moves `acme` of this tenant. This
+    // process never took the in-process lock, only the shared row says so.
+    let row = |ns: &str, secs: i64| NamespaceLock {
+        tenant_id: TENANT.into(),
+        namespace: ns.into(),
+        scope_only: false,
+        holder: "other-process".into(),
+        expires_at: Utc::now() + Chrono::seconds(secs),
+    };
+    assert!(store.try_acquire(&row("acme", 60)).await.unwrap());
+
+    let (status, _, _) = npm_publish_version(&reg, "@acme/x", "3.0.0").await;
+    assert_eq!(status, 423);
+    let (status, _, _) = reg
+        .publish(
+            Some(ALICE),
+            "@acme/x",
+            "3.0.0",
+            tarball::simple("@acme/x", "3.0.0"),
+        )
+        .await;
+    assert_eq!(status, 423);
+    let (status, _, _) = reg.yank(Some(ALICE), "@acme/x", "1.0.0", true).await;
+    assert_eq!(status, 423);
+    let (status, _, _) = maven_put_status(&reg, "acme/tools/lib/3.0.0/lib-3.0.0.jar", b"j").await;
+    assert_eq!(status, 423);
+    // Reads and other namespaces are untouched.
+    let (status, _, _) = npm_publish_version(&reg, "@other/y", "3.0.0").await;
+    assert_eq!(status, 200);
+
+    // A move here cannot start on top of it; the holder's row decides.
+    assert!(
+        begin_move_shared(&store, std::time::Duration::from_millis(50))
+            .await
+            .is_err()
+    );
+
+    // Released: writes go through again.
+    store
+        .release(TENANT, "acme", "other-process")
+        .await
+        .unwrap();
+    let (status, _, _) = npm_publish_version(&reg, "@acme/x", "3.0.0").await;
+    assert_eq!(status, 200);
+
+    // An expired row (a holder that died) does not block.
+    assert!(store.try_acquire(&row("acme", -1)).await.unwrap());
+    let (status, _, _) = npm_publish_version(&reg, "@acme/x", "3.1.0").await;
+    assert_eq!(status, 200);
+}
+
+async fn begin_move_shared(
+    store: &Arc<muli_store::memory::MemoryNamespaceLockStore>,
+    wait: std::time::Duration,
+) -> Result<muli_registry::namespace_lock::MoveGuard, muli_registry::namespace_lock::LockError> {
+    muli_registry::namespace_lock::begin_move(
+        Some(store.clone() as Arc<dyn muli_core::traits::NamespaceLockStore>),
+        TENANT,
+        "acme",
+        false,
+        wait,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_move_holds_a_shared_row_and_releases_it() {
+    use muli_core::traits::NamespaceLockStore;
+    use muli_store::memory::MemoryNamespaceLockStore;
+
+    let _serial = SERIAL.lock().await;
+    let store = Arc::new(MemoryNamespaceLockStore::new());
+    let reg = seeded().await.with_locks(store.clone());
+
+    let guard = begin_move_shared(&store, std::time::Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert_eq!(store.active(TENANT).await.unwrap().len(), 1);
+    // The row alone makes a competing move (another process) fail.
+    let other = muli_core::registry::namespace_lock::NamespaceLock {
+        tenant_id: TENANT.into(),
+        namespace: "acme".into(),
+        scope_only: false,
+        holder: "other-process".into(),
+        expires_at: chrono::Utc::now() + chrono::Duration::seconds(60),
+    };
+    assert!(!store.try_acquire(&other).await.unwrap());
+    let (status, _, _) = npm_publish_version(&reg, "@acme/x", "4.0.0").await;
+    assert_eq!(status, 423);
+
+    guard.release().await;
+    assert!(store.active(TENANT).await.unwrap().is_empty());
+    let (status, _, _) = npm_publish_version(&reg, "@acme/x", "4.0.0").await;
+    assert_eq!(status, 200);
+
+    // A whole move through the store leaves no row behind.
+    let report = move_namespace(
+        root(&reg),
+        TENANT,
+        TARGET,
+        "@acme",
+        false,
+        None,
+        Some(store.clone()),
+    )
+    .await
+    .unwrap();
+    assert!(!report.packages.is_empty());
+    assert!(store.active(TENANT).await.unwrap().is_empty());
+    assert!(store.active(TARGET).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_unreadable_lock_store_refuses_writes_and_moves() {
+    let _serial = SERIAL.lock().await;
+    let reg = seeded().await.with_locks(Arc::new(BrokenLocks));
+    let (status, _, _) = npm_publish_version(&reg, "@acme/x", "5.0.0").await;
+    assert_eq!(status, 503);
+    let err = move_namespace(
+        root(&reg),
+        TENANT,
+        TARGET,
+        "@acme",
+        false,
+        None,
+        Some(Arc::new(BrokenLocks)),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, MoveError::Storage(_)), "{err}");
 }

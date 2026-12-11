@@ -32,7 +32,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tracing::warn;
 
-use muli_core::traits::TenantQuotaStore;
+use muli_core::traits::{NamespaceLockStore, TenantQuotaStore};
 
 use crate::namespace_lock::LockError;
 use crate::storage::{FilesystemStorage, StorageError};
@@ -120,6 +120,7 @@ pub async fn move_namespace(
     namespace: &str,
     dry_run: bool,
     quota: Option<Arc<dyn TenantQuotaStore>>,
+    locks: Option<Arc<dyn NamespaceLockStore>>,
 ) -> Result<MoveReport, MoveError> {
     if !valid_component(source) || !valid_component(target) {
         return Err(MoveError::InvalidInput("invalid tenant id".into()));
@@ -149,12 +150,13 @@ pub async fn move_namespace(
     let mut _locks = Vec::new();
     for tenant in [source, target].into_iter().filter(|_| !dry_run) {
         _locks.push(
-            crate::namespace_lock::begin_move(tenant, bare, scope_only, wait)
+            crate::namespace_lock::begin_move(locks.clone(), tenant, bare, scope_only, wait)
                 .await
                 .map_err(|e| match e {
                     LockError::AlreadyMoving => {
                         MoveError::Busy("another move of this namespace is running".into())
                     }
+                    LockError::Store(m) => MoveError::Storage(m),
                     LockError::WritersBusy => {
                         MoveError::Busy("writes to the namespace did not finish in time".into())
                     }
@@ -231,6 +233,9 @@ pub async fn move_namespace(
             report.bytes_moved += pkg.bytes;
         }
         report.packages.push(pkg);
+    }
+    for held in _locks {
+        held.release().await;
     }
     Ok(report)
 }

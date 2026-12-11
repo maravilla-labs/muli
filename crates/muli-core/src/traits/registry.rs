@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 
 use crate::error::Result;
 use crate::registry::model::{RegistryToken, RegistryVisibilityLevel, TenantQuota};
+use crate::registry::namespace_lock::NamespaceLock;
 use crate::tenant::Tenant;
 
 /// Persistent storage for registry authentication tokens.
@@ -95,4 +96,30 @@ pub trait TenantStore: Send + Sync {
     /// the tenant record itself. Idempotent: purging an unknown or already
     /// purged tenant succeeds. Files on disk are the caller's concern.
     async fn purge_tenant_data(&self, id: &str) -> Result<()>;
+}
+
+/// Persistent storage for the locks held while a registry namespace is moved
+/// between tenants (see [`NamespaceLock`]). Shared by every registry process.
+#[async_trait]
+pub trait NamespaceLockStore: Send + Sync {
+    /// Take the lock. Returns `false` (and changes nothing) when another
+    /// holder has an unexpired lock that overlaps it. The same holder may
+    /// take the same lock again (it is refreshed).
+    async fn try_acquire(&self, lock: &NamespaceLock) -> Result<bool>;
+
+    /// Push the expiry of the holder's lock to `expires_at`. Returns `false`
+    /// when the holder no longer has it.
+    async fn renew(
+        &self,
+        tenant_id: &str,
+        namespace: &str,
+        holder: &str,
+        expires_at: DateTime<Utc>,
+    ) -> Result<bool>;
+
+    /// Drop the holder's lock (a no-op when it has none).
+    async fn release(&self, tenant_id: &str, namespace: &str, holder: &str) -> Result<()>;
+
+    /// The unexpired locks of a tenant.
+    async fn active(&self, tenant_id: &str) -> Result<Vec<NamespaceLock>>;
 }

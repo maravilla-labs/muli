@@ -39,6 +39,7 @@ async fn authorize(
     config: &LuatConfig,
     tenant: &TenantContext,
     token: Option<Extension<AuthenticatedToken>>,
+    locks: &crate::namespace_lock::LockStore,
     scope: &str,
     name: &str,
     version: &str,
@@ -50,10 +51,12 @@ async fn authorize(
     let token = token.map(|Extension(t)| t);
     let user = identity::resolve_user(config, &tenant.tenant_id, token.as_ref()).await?;
     if identity::may_publish(config, &tenant.tenant_id, &user, scope).await? {
-        crate::namespace_lock::begin_write(
+        crate::namespace_lock::begin_write_shared(
+            locks,
             &tenant.tenant_id,
             crate::namespace_lock::Target::Scope(scope.to_string()),
         )
+        .await
     } else {
         Err(error_json(
             StatusCode::FORBIDDEN,
@@ -101,11 +104,13 @@ pub async fn publish(
     Extension(config): Extension<LuatConfig>,
     token: Option<Extension<AuthenticatedToken>>,
     quota_store: QuotaStore,
+    locks: crate::namespace_lock::LockStore,
     Path((scope, name, version)): Path<(String, String, String)>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let _namespace = match authorize(&config, &tenant, token, &scope, &name, &version).await {
+    let _namespace = match authorize(&config, &tenant, token, &locks, &scope, &name, &version).await
+    {
         Ok(guard) => guard,
         Err(resp) => return resp,
     };
@@ -219,10 +224,11 @@ async fn set_yanked(
     config: &LuatConfig,
     tenant: &TenantContext,
     token: Option<Extension<AuthenticatedToken>>,
+    locks: &crate::namespace_lock::LockStore,
     (scope, name, version): (String, String, String),
     yanked: bool,
 ) -> Response {
-    let _namespace = match authorize(config, tenant, token, &scope, &name, &version).await {
+    let _namespace = match authorize(config, tenant, token, locks, &scope, &name, &version).await {
         Ok(guard) => guard,
         Err(resp) => return resp,
     };
@@ -247,9 +253,10 @@ pub async fn yank(
     Extension(tenant): Extension<TenantContext>,
     Extension(config): Extension<LuatConfig>,
     token: Option<Extension<AuthenticatedToken>>,
+    locks: crate::namespace_lock::LockStore,
     Path(path): Path<(String, String, String)>,
 ) -> Response {
-    set_yanked(&storage, &config, &tenant, token, path, true).await
+    set_yanked(&storage, &config, &tenant, token, &locks, path, true).await
 }
 
 /// PUT /api/v1/packages/@{scope}/{name}/{version}/unyank
@@ -258,7 +265,8 @@ pub async fn unyank(
     Extension(tenant): Extension<TenantContext>,
     Extension(config): Extension<LuatConfig>,
     token: Option<Extension<AuthenticatedToken>>,
+    locks: crate::namespace_lock::LockStore,
     Path(path): Path<(String, String, String)>,
 ) -> Response {
-    set_yanked(&storage, &config, &tenant, token, path, false).await
+    set_yanked(&storage, &config, &tenant, token, &locks, path, false).await
 }

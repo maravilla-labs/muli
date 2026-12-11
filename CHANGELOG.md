@@ -80,7 +80,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   publishes, Luat yank and unyank and Maven deploys to the namespace in either
   tenant are refused with `423 Locked` ("retry shortly"); writes already in
   flight finish first, and a second move of an overlapping namespace is
-  refused (`ABORTED`). The lock is per process.
+  refused (`ABORTED`). The lock is a row in the shared database (tenant,
+  namespace, holder, expiry) that the move renews while it runs and that expires
+  by itself after 60 seconds if the process dies, so every registry process
+  refuses the writes; a lock store that cannot be read refuses writes with 503.
+  Writes already in flight are drained per process only.
 - `MULI_REGISTRY_TENANT_PER_HANDLE` is now recommended (and set in
   `.env.example`) for new installations: the registry isolates per tenant only,
   so an organization's CI publishes belong in the organization's own registry

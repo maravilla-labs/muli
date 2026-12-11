@@ -183,6 +183,12 @@ impl LuatRegistry {
         }
     }
 
+    /// Share a namespace-lock store with other registry "processes".
+    pub fn with_locks(mut self, store: Arc<dyn muli_core::traits::NamespaceLockStore>) -> Self {
+        self.router = muli_registry::api::with_namespace_locks(self.router, store);
+        self
+    }
+
     /// A request to the luat tenant, with a bearer token when given.
     pub fn request(&self, method: &str, path: &str, token: Option<&str>) -> http::request::Builder {
         let builder = http::Request::builder()

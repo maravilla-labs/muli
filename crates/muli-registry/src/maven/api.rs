@@ -71,6 +71,7 @@ pub async fn put_artifact(
     Extension(tenant): Extension<TenantContext>,
     Extension(metrics): Extension<RegistryMetrics>,
     quota_store: Option<Extension<Arc<dyn TenantQuotaStore>>>,
+    locks: crate::namespace_lock::LockStore,
     Path(path): Path<String>,
     body: Bytes,
 ) -> Response {
@@ -83,10 +84,13 @@ pub async fn put_artifact(
     };
 
     // Refuse while the group's namespace is being moved to or from this tenant.
-    let _namespace = match crate::namespace_lock::begin_write(
+    let _namespace = match crate::namespace_lock::begin_write_shared(
+        &locks,
         tenant_id,
         crate::namespace_lock::Target::Group(coord.group_id.clone()),
-    ) {
+    )
+    .await
+    {
         Ok(guard) => guard,
         Err(resp) => return resp,
     };

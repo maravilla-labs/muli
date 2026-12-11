@@ -49,10 +49,20 @@ pub async fn publish(
     Extension(tenant): Extension<TenantContext>,
     Extension(metrics): Extension<RegistryMetrics>,
     quota_store: Option<Extension<Arc<dyn TenantQuotaStore>>>,
+    locks: crate::namespace_lock::LockStore,
     Path(package): Path<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    handle_publish(&storage, &tenant, &metrics, &quota_store, &package, &body).await
+    handle_publish(
+        &storage,
+        &tenant,
+        &metrics,
+        &quota_store,
+        &locks,
+        &package,
+        &body,
+    )
+    .await
 }
 
 /// PUT /-/npm/@{scope}/{name} -- publish scoped package
@@ -61,11 +71,21 @@ pub async fn publish_scoped(
     Extension(tenant): Extension<TenantContext>,
     Extension(metrics): Extension<RegistryMetrics>,
     quota_store: Option<Extension<Arc<dyn TenantQuotaStore>>>,
+    locks: crate::namespace_lock::LockStore,
     Path((scope, name)): Path<(String, String)>,
     body: axum::body::Bytes,
 ) -> Response {
     let package = format!("@{scope}/{name}");
-    handle_publish(&storage, &tenant, &metrics, &quota_store, &package, &body).await
+    handle_publish(
+        &storage,
+        &tenant,
+        &metrics,
+        &quota_store,
+        &locks,
+        &package,
+        &body,
+    )
+    .await
 }
 
 async fn handle_publish(
@@ -73,6 +93,7 @@ async fn handle_publish(
     tenant: &TenantContext,
     metrics: &RegistryMetrics,
     quota_store: &Option<Extension<Arc<dyn TenantQuotaStore>>>,
+    locks: &crate::namespace_lock::LockStore,
     package: &str,
     body: &[u8],
 ) -> Response {
@@ -88,10 +109,13 @@ async fn handle_publish(
         .strip_prefix('@')
         .and_then(|rest| rest.split_once('/'))
     {
-        Some((scope, _)) => match crate::namespace_lock::begin_write(
+        Some((scope, _)) => match crate::namespace_lock::begin_write_shared(
+            locks,
             &tenant.tenant_id,
             crate::namespace_lock::Target::Scope(scope.to_string()),
-        ) {
+        )
+        .await
+        {
             Ok(guard) => Some(guard),
             Err(resp) => return resp,
         },

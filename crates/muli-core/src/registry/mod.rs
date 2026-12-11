@@ -4,3 +4,4 @@
 //! Registry domain models for the embedded package registry.
 
 pub mod model;
+pub mod namespace_lock;
