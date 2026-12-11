@@ -39,6 +39,10 @@ use crate::release_storage::ReleaseAssetStorage;
 pub struct ReleaseServiceImpl {
     pub store: Arc<dyn ReleaseStore>,
     pub asset_storage: Arc<ReleaseAssetStorage>,
+    /// Refuse asset downloads that do not name their release (see
+    /// `DownloadReleaseAssetRequest.release_id`). Off by default so callers
+    /// written before the field existed keep working.
+    pub require_release_id: bool,
 }
 
 fn asset_to_proto(a: CoreAsset) -> ProtoAsset {
@@ -75,6 +79,38 @@ fn release_to_proto(r: CoreRelease) -> ProtoRelease {
 }
 
 impl ReleaseServiceImpl {
+    /// Resolve the asset a download request names, proving it belongs to the
+    /// request's tenant, repository and (when given) release. Every mismatch
+    /// is the same NotFound, so an asset id of another repository is
+    /// indistinguishable from one that does not exist.
+    async fn authorize_asset(
+        &self,
+        req: &DownloadReleaseAssetRequest,
+    ) -> Result<CoreAsset, Status> {
+        if self.require_release_id && req.release_id.is_empty() {
+            return Err(Status::invalid_argument("release_id is required"));
+        }
+        let not_found = || Status::not_found("asset not found");
+        let asset = self
+            .store
+            .get_asset(&req.asset_id)
+            .await
+            .map_err(domain_err_to_grpc)?
+            .filter(|a| a.tenant_id == req.tenant_id)
+            .ok_or_else(not_found)?;
+        if !req.release_id.is_empty() && asset.release_id != req.release_id {
+            return Err(not_found());
+        }
+        // The release the asset hangs off must belong to the repository. This
+        // is the check callers of the old request shape get too.
+        if !req.repo_id.is_empty() || !req.release_id.is_empty() {
+            self.owned_release(&req.tenant_id, &req.repo_id, &asset.release_id)
+                .await
+                .map_err(|_| not_found())?;
+        }
+        Ok(asset)
+    }
+
     /// Fetch a release and enforce tenant + repo scoping.
     async fn owned_release(
         &self,
@@ -268,13 +304,7 @@ impl ReleaseService for ReleaseServiceImpl {
         request: Request<DownloadReleaseAssetRequest>,
     ) -> Result<Response<DownloadReleaseAssetResponse>, Status> {
         let (_t, req) = validate_tenant(request, |r| &r.tenant_id)?;
-        let asset = self
-            .store
-            .get_asset(&req.asset_id)
-            .await
-            .map_err(domain_err_to_grpc)?
-            .filter(|a| a.tenant_id == req.tenant_id)
-            .ok_or_else(|| Status::not_found("asset not found"))?;
+        let asset = self.authorize_asset(&req).await?;
         let data = self
             .asset_storage
             .download(&req.tenant_id, &asset.release_id, &asset.id)
@@ -302,13 +332,7 @@ impl ReleaseService for ReleaseServiceImpl {
         request: Request<DownloadReleaseAssetRequest>,
     ) -> Result<Response<Self::DownloadReleaseAssetStreamStream>, Status> {
         let (_t, req) = validate_tenant(request, |r| &r.tenant_id)?;
-        let asset = self
-            .store
-            .get_asset(&req.asset_id)
-            .await
-            .map_err(domain_err_to_grpc)?
-            .filter(|a| a.tenant_id == req.tenant_id)
-            .ok_or_else(|| Status::not_found("asset not found"))?;
+        let asset = self.authorize_asset(&req).await?;
 
         let (file, size) = self
             .asset_storage
@@ -380,5 +404,212 @@ impl ReleaseService for ReleaseServiceImpl {
             .await
             .map_err(domain_err_to_grpc)?;
         Ok(Response::new(DeleteReleaseAssetResponse {}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use muli_store::memory::MemoryReleaseStore;
+    use tonic::Code;
+
+    const TENANT: &str = "acme-t";
+
+    struct Harness {
+        svc: ReleaseServiceImpl,
+        _dir: tempfile::TempDir,
+    }
+
+    /// Two repositories of one tenant, each with a release and one asset.
+    struct Seeded {
+        h: Harness,
+        /// (repo, release, asset) of repository "repo-a" and "repo-b".
+        a: (String, String, String),
+        b: (String, String, String),
+    }
+
+    fn harness(require_release_id: bool) -> Harness {
+        let dir = tempfile::tempdir().unwrap();
+        Harness {
+            svc: ReleaseServiceImpl {
+                store: Arc::new(MemoryReleaseStore::new()),
+                asset_storage: Arc::new(ReleaseAssetStorage::new(dir.path())),
+                require_release_id,
+            },
+            _dir: dir,
+        }
+    }
+
+    fn as_tenant<T>(msg: T, tenant: &str) -> Request<T> {
+        let mut req = Request::new(msg);
+        req.metadata_mut()
+            .insert("x-tenant-id", tenant.parse().unwrap());
+        req
+    }
+
+    async fn publish(
+        svc: &ReleaseServiceImpl,
+        repo: &str,
+        data: &[u8],
+    ) -> (String, String, String) {
+        let rel = svc
+            .create_release(as_tenant(
+                CreateReleaseRequest {
+                    tenant_id: TENANT.into(),
+                    repo_id: repo.into(),
+                    tag: "v1".into(),
+                    name: "v1".into(),
+                    ..Default::default()
+                },
+                TENANT,
+            ))
+            .await
+            .unwrap()
+            .into_inner();
+        let asset = svc
+            .upload_release_asset(as_tenant(
+                UploadReleaseAssetRequest {
+                    tenant_id: TENANT.into(),
+                    repo_id: repo.into(),
+                    release_id: rel.id.clone(),
+                    name: format!("{repo}.bin"),
+                    content_type: "application/octet-stream".into(),
+                    data: data.to_vec(),
+                },
+                TENANT,
+            ))
+            .await
+            .unwrap()
+            .into_inner();
+        (repo.to_string(), rel.id, asset.id)
+    }
+
+    async fn seeded(require_release_id: bool) -> Seeded {
+        let h = harness(require_release_id);
+        let a = publish(&h.svc, "repo-a", b"alpha").await;
+        let b = publish(&h.svc, "repo-b", b"bravo").await;
+        Seeded { h, a, b }
+    }
+
+    fn req(tenant: &str, repo: &str, release: &str, asset: &str) -> DownloadReleaseAssetRequest {
+        DownloadReleaseAssetRequest {
+            tenant_id: tenant.into(),
+            repo_id: repo.into(),
+            asset_id: asset.into(),
+            release_id: release.into(),
+        }
+    }
+
+    /// Both download RPCs must agree; returns the unary result.
+    async fn download(
+        svc: &ReleaseServiceImpl,
+        r: DownloadReleaseAssetRequest,
+    ) -> Result<Vec<u8>, Status> {
+        let tenant = r.tenant_id.clone();
+        let streamed = svc
+            .download_release_asset_stream(as_tenant(r.clone(), &tenant))
+            .await
+            .map(|_| ());
+        let unary = svc
+            .download_release_asset(as_tenant(r, &tenant))
+            .await
+            .map(|resp| resp.into_inner().data);
+        assert_eq!(
+            unary.as_ref().err().map(Status::code),
+            streamed.as_ref().err().map(Status::code),
+            "unary and streaming downloads disagree"
+        );
+        unary
+    }
+
+    #[tokio::test]
+    async fn download_with_matching_release_succeeds() {
+        let s = seeded(false).await;
+        let (repo, rel, asset) = &s.a;
+        assert_eq!(
+            download(&s.h.svc, req(TENANT, repo, rel, asset))
+                .await
+                .unwrap(),
+            b"alpha"
+        );
+        let (repo, rel, asset) = &s.b;
+        assert_eq!(
+            download(&s.h.svc, req(TENANT, repo, rel, asset))
+                .await
+                .unwrap(),
+            b"bravo"
+        );
+    }
+
+    #[tokio::test]
+    async fn another_repositorys_asset_is_not_found() {
+        let s = seeded(false).await;
+        let (a_repo, a_rel, a_asset) = &s.a;
+        let (b_repo, b_rel, b_asset) = &s.b;
+        // Repo A's coordinates with repo B's asset, in every combination.
+        for (repo, rel, asset) in [
+            (a_repo, a_rel, b_asset),
+            (a_repo, b_rel, b_asset),
+            (b_repo, a_rel, b_asset),
+            (b_repo, b_rel, a_asset),
+            (a_repo, &String::new(), b_asset),
+            (b_repo, &String::new(), a_asset),
+        ] {
+            let err = download(&s.h.svc, req(TENANT, repo, rel, asset))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), Code::NotFound, "{repo} {rel} {asset}");
+        }
+    }
+
+    #[tokio::test]
+    async fn requests_without_release_id_still_check_the_repository() {
+        let s = seeded(false).await;
+        let (a_repo, _, a_asset) = &s.a;
+        // The old request shape keeps working for the asset's own repository.
+        assert_eq!(
+            download(&s.h.svc, req(TENANT, a_repo, "", a_asset))
+                .await
+                .unwrap(),
+            b"alpha"
+        );
+        // A release id that is not the asset's is refused.
+        let (_, b_rel, _) = &s.b;
+        let err = download(&s.h.svc, req(TENANT, a_repo, b_rel, a_asset))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::NotFound);
+    }
+
+    #[tokio::test]
+    async fn another_tenants_asset_is_not_found() {
+        let s = seeded(false).await;
+        let (repo, rel, asset) = &s.a;
+        let err = download(&s.h.svc, req("other-t", repo, rel, asset))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::NotFound);
+    }
+
+    #[tokio::test]
+    async fn the_setting_makes_release_id_required() {
+        let s = seeded(true).await;
+        let (repo, rel, asset) = &s.a;
+        let err = download(&s.h.svc, req(TENANT, repo, "", asset))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidArgument);
+        assert_eq!(
+            download(&s.h.svc, req(TENANT, repo, rel, asset))
+                .await
+                .unwrap(),
+            b"alpha"
+        );
+        // Still scoped: repo B's asset is not reachable through repo A.
+        let (_, _, b_asset) = &s.b;
+        let err = download(&s.h.svc, req(TENANT, repo, rel, b_asset))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::NotFound);
     }
 }

@@ -190,6 +190,7 @@ pub(crate) async fn start_grpc(
         asset_storage: Arc::new(ReleaseAssetStorage::new(std::path::Path::new(
             &config.data_dir,
         ))),
+        require_release_id: config.release_require_release_id,
     };
 
     // Auth interceptor (no-op when MULI_API_KEY is unset)

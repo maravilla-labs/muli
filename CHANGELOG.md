@@ -37,6 +37,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   gains `suspended`, `suspended_at` and `suspended_reason` (new fields; stored
   users without them load as active). `PipelineRun` gains `actor_user_id`, the
   pusher of a push-triggered run.
+- Release asset downloads check the repository. `DownloadReleaseAsset` and
+  `DownloadReleaseAssetStream` take an optional `release_id`; when set, the
+  release must belong to `repo_id` and the asset to that release, and a request
+  without it still checks that the asset's release belongs to `repo_id`. Any
+  mismatch is the same NotFound as a missing asset. New setting
+  `MULI_RELEASE_REQUIRE_RELEASE_ID` (default `false`) refuses downloads that
+  omit `release_id`.
 - Registry tokens can be scoped below the tenant. `CreateRegistryTokenRequest`
   takes an optional `scope`: namespaces (`@acme`, matching `@acme/...`) and/or
   package-name prefixes (`ui-`). A scoped token reads and publishes only

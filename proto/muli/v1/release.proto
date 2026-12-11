@@ -153,6 +153,11 @@ message DownloadReleaseAssetRequest {
   string tenant_id = 1;
   string repo_id = 2;
   string asset_id = 3;
+  // The release the asset belongs to. When set, the release must belong to
+  // repo_id and the asset to that release, otherwise the asset is reported as
+  // not found. When empty, the asset's own release must still belong to
+  // repo_id. A server setting can make this field mandatory.
+  string release_id = 4;
 }
 
 message DownloadReleaseAssetResponse {

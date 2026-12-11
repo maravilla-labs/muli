@@ -39,6 +39,11 @@ pub struct ServerConfig {
     /// registry tenant (its handle) instead of the shared git tenant. Off by
     /// default. Mirrors the control plane's `muli_registry_tenant_per_handle`.
     pub registry_tenant_per_handle: bool,
+    /// When true, release asset downloads must name their release
+    /// (`release_id`); requests without it are refused. Off by default so
+    /// callers written before the field existed keep working. Set via
+    /// `MULI_RELEASE_REQUIRE_RELEASE_ID`.
+    pub release_require_release_id: bool,
     /// Fallback read visibility for a tenant with no stored record:
     /// `private` (default) | `authenticated` | `public`. Per-tenant records
     /// (set by the control plane) override this. Unknown values fail closed to
@@ -141,6 +146,10 @@ impl std::fmt::Debug for ServerConfig {
                 &self.registry_tenant_per_handle,
             )
             .field(
+                "release_require_release_id",
+                &self.release_require_release_id,
+            )
+            .field(
                 "registry_default_visibility",
                 &self.registry_default_visibility,
             )
@@ -232,6 +241,7 @@ impl Default for ServerConfig {
             registry_port: 5000,
             registry_domain: "localhost".to_string(),
             registry_tenant_per_handle: false,
+            release_require_release_id: false,
             registry_default_visibility: "private".to_string(),
             registry_root: None,
             registry_max_size_gb: 50.0,
