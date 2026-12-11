@@ -483,6 +483,7 @@ impl RegistryService for RegistryServiceImpl {
         .map_err(|e| match e {
             MoveError::InvalidInput(m) => Status::invalid_argument(m),
             MoveError::Conflict(_) => Status::failed_precondition(e.to_string()),
+            MoveError::Busy(_) => Status::aborted(e.to_string()),
             MoveError::Verification(_) | MoveError::Storage(_) => Status::internal(e.to_string()),
         })?;
 

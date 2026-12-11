@@ -82,6 +82,15 @@ pub async fn put_artifact(
         Err(e) => return error_json(StatusCode::BAD_REQUEST, &e.to_string()),
     };
 
+    // Refuse while the group's namespace is being moved to or from this tenant.
+    let _namespace = match crate::namespace_lock::begin_write(
+        tenant_id,
+        crate::namespace_lock::Target::Group(coord.group_id.clone()),
+    ) {
+        Ok(guard) => guard,
+        Err(resp) => return resp,
+    };
+
     // Atomic quota reservation before writing.
     if let Err(resp) = reserve_quota(&quota_store, tenant_id, body.len() as u64).await {
         return resp;

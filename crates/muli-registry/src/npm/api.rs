@@ -82,6 +82,21 @@ async fn handle_publish(
             "package name must not contain \"__\"",
         );
     }
+    // A scoped package belongs to its scope's namespace; refuse while the
+    // namespace is being moved to or from this tenant.
+    let _namespace = match package
+        .strip_prefix('@')
+        .and_then(|rest| rest.split_once('/'))
+    {
+        Some((scope, _)) => match crate::namespace_lock::begin_write(
+            &tenant.tenant_id,
+            crate::namespace_lock::Target::Scope(scope.to_string()),
+        ) {
+            Ok(guard) => Some(guard),
+            Err(resp) => return resp,
+        },
+        None => None,
+    };
     // Parse publish request
     let publish_req: PublishRequest = match serde_json::from_slice(body) {
         Ok(r) => r,

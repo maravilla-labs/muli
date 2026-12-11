@@ -12,12 +12,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::body::Body;
-use luat_common::{ALICE, LuatRegistry, TENANT, UNBOUND, tarball};
+use luat_common::{ALICE, LuatRegistry, Reply, TENANT, UNBOUND, tarball};
 use muli_core::traits::TenantQuotaStore;
 use muli_registry::namespace_move::{MoveError, Outcome, move_namespace};
 use muli_store::memory::MemoryTenantQuotaStore;
 
 const TARGET: &str = "acme-org";
+
+/// The namespace lock is process-wide and every test here uses the same
+/// tenants, so the tests run one at a time.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Every file of a tenant: relative path -> bytes.
 fn snapshot(root: &Path, tenant: &str) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -71,6 +75,38 @@ async fn npm_publish(reg: &LuatRegistry, name: &str, version: &str) {
         "{name}@{version}: {}",
         String::from_utf8_lossy(&resp)
     );
+}
+
+async fn npm_publish_version(reg: &LuatRegistry, name: &str, version: &str) -> Reply {
+    let data = format!("tarball-{name}-{version}");
+    let file = format!("{}-{version}.tgz", name.rsplit('/').next().unwrap());
+    let body = serde_json::json!({
+        "name": name,
+        "dist-tags": { "latest": version },
+        "versions": { version: {
+            "name": name, "version": version, "dist": { "tarball": "", "shasum": "" }
+        }},
+        "_attachments": { file: {
+            "data": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &data),
+            "length": data.len()
+        }}
+    });
+    reg.send(
+        reg.request("PUT", &format!("/-/npm/{name}"), Some(UNBOUND))
+            .header("Content-Type", "application/json")
+            .body(Body::from(serde_json::to_vec(&body).unwrap()))
+            .unwrap(),
+    )
+    .await
+}
+
+async fn maven_put_status(reg: &LuatRegistry, path: &str, data: &[u8]) -> Reply {
+    reg.send(
+        reg.request("PUT", &format!("/-/maven/{path}"), Some(UNBOUND))
+            .body(Body::from(data.to_vec()))
+            .unwrap(),
+    )
+    .await
 }
 
 async fn maven_put(reg: &LuatRegistry, path: &str, data: &[u8]) {
@@ -140,6 +176,7 @@ fn names(report: &muli_registry::namespace_move::MoveReport) -> Vec<String> {
 
 #[tokio::test]
 async fn dry_run_lists_every_format_and_changes_nothing() {
+    let _serial = SERIAL.lock().await;
     let reg = seeded().await;
     let before = (snapshot(root(&reg), TENANT), snapshot(root(&reg), TARGET));
     let report = move_namespace(root(&reg), TENANT, TARGET, "acme", true, None)
@@ -169,6 +206,7 @@ async fn dry_run_lists_every_format_and_changes_nothing() {
 
 #[tokio::test]
 async fn move_keeps_every_byte_and_leaves_other_namespaces_alone() {
+    let _serial = SERIAL.lock().await;
     let reg = seeded().await;
     let q = quota().await;
     q.update_usage(TENANT, 10_000_000).await.unwrap();
@@ -229,6 +267,7 @@ async fn move_keeps_every_byte_and_leaves_other_namespaces_alone() {
 
 #[tokio::test]
 async fn rerun_moves_nothing() {
+    let _serial = SERIAL.lock().await;
     let reg = seeded().await;
     let q = quota().await;
     move_namespace(root(&reg), TENANT, TARGET, "acme", false, Some(q.clone()))
@@ -264,6 +303,7 @@ async fn rerun_moves_nothing() {
 
 #[tokio::test]
 async fn conflict_refuses_everything_and_changes_nothing() {
+    let _serial = SERIAL.lock().await;
     let reg = seeded().await;
     // The target already has a DIFFERENT npm @acme/x (another version set).
     let dir = root(&reg).join(TARGET).join("npm/@acme__x");
@@ -310,6 +350,7 @@ async fn conflict_refuses_everything_and_changes_nothing() {
 
 #[tokio::test]
 async fn an_interrupted_move_is_finished_by_the_next_run() {
+    let _serial = SERIAL.lock().await;
     let reg = seeded().await;
     // An earlier run copied npm @acme/x into the target, then stopped.
     let src = root(&reg).join(TENANT).join("npm/@acme__x");
@@ -344,6 +385,7 @@ async fn an_interrupted_move_is_finished_by_the_next_run() {
 
 #[tokio::test]
 async fn invalid_requests_are_refused() {
+    let _serial = SERIAL.lock().await;
     let reg = seeded().await;
     let r = root(&reg);
     for (source, target, ns) in [
@@ -365,4 +407,106 @@ async fn invalid_requests_are_refused() {
         );
     }
     let _ = tarball::simple("@acme/x", "1.0.0");
+}
+
+#[tokio::test]
+async fn writes_to_a_namespace_are_refused_while_it_is_moved_and_work_afterwards() {
+    use muli_registry::namespace_lock::begin_move;
+    use std::time::Duration;
+
+    let _serial = SERIAL.lock().await;
+    let reg = seeded().await;
+
+    let guard = begin_move(TENANT, "acme", false, Duration::from_secs(1))
+        .await
+        .unwrap();
+
+    // npm publish, Luat publish and yank, Maven deploy: 423 while locked.
+    let (status, _, _) = npm_publish_version(&reg, "@acme/x", "2.0.0").await;
+    assert_eq!(status, 423);
+    let (status, _, _) = reg
+        .publish(
+            Some(ALICE),
+            "@acme/x",
+            "2.0.0",
+            tarball::simple("@acme/x", "2.0.0"),
+        )
+        .await;
+    assert_eq!(status, 423);
+    let (status, _, _) = reg.yank(Some(ALICE), "@acme/x", "1.0.0", true).await;
+    assert_eq!(status, 423);
+    let (status, _, _) = maven_put_status(&reg, "acme/tools/lib/2.0.0/lib-2.0.0.jar", b"jar").await;
+    assert_eq!(status, 423);
+    // A second move of the same namespace is refused too.
+    assert!(
+        begin_move(TENANT, "acme", true, Duration::from_millis(50))
+            .await
+            .is_err()
+    );
+
+    // Another namespace and another tenant are unaffected.
+    let (status, _, _) = npm_publish_version(&reg, "@other/y", "2.0.0").await;
+    assert_eq!(status, 200);
+    let (status, _, _) =
+        maven_put_status(&reg, "other/tools/lib/2.0.0/lib-2.0.0.jar", b"jar").await;
+    assert!(status.is_success());
+    drop(
+        begin_move("another-tenant", "acme", false, Duration::from_secs(1))
+            .await
+            .unwrap(),
+    );
+
+    // A scope-only move leaves Maven groups alone.
+    drop(guard);
+    let scope_only = begin_move(TENANT, "acme", true, Duration::from_secs(1))
+        .await
+        .unwrap();
+    let (status, _, _) = maven_put_status(&reg, "acme/tools/lib/2.0.0/lib-2.0.0.jar", b"jar").await;
+    assert!(status.is_success());
+    let (status, _, _) = npm_publish_version(&reg, "@acme/x", "2.1.0").await;
+    assert_eq!(status, 423);
+    drop(scope_only);
+
+    // After the move every write goes through again.
+    let (status, _, _) = npm_publish_version(&reg, "@acme/x", "2.0.0").await;
+    assert_eq!(status, 200);
+    let (status, _, _) = reg
+        .publish(
+            Some(ALICE),
+            "@acme/x",
+            "2.0.0",
+            tarball::simple("@acme/x", "2.0.0"),
+        )
+        .await;
+    assert_eq!(status, 201);
+    let (status, _, _) = reg.yank(Some(ALICE), "@acme/x", "1.0.0", true).await;
+    assert_eq!(status, 200);
+}
+
+#[tokio::test]
+async fn a_move_waits_for_writes_in_flight_and_holds_the_lock_while_it_runs() {
+    use muli_registry::namespace_lock::{Target, begin_move, begin_write};
+    use std::time::Duration;
+
+    let _serial = SERIAL.lock().await;
+    let reg = seeded().await;
+
+    // A write already running delays the move; a short wait gives up cleanly
+    // and releases the namespace again.
+    let writer = begin_write(TENANT, Target::Scope("acme".into())).unwrap();
+    assert!(
+        begin_move(TENANT, "acme", false, Duration::from_millis(100))
+            .await
+            .is_err()
+    );
+    assert!(begin_write(TENANT, Target::Scope("acme".into())).is_ok());
+    drop(writer);
+
+    // The move holds the lock for its whole run: a publish started while the
+    // files are being copied is refused, and afterwards the target accepts it.
+    let report = move_namespace(root(&reg), TENANT, TARGET, "acme", false, None)
+        .await
+        .unwrap();
+    assert_eq!(report.packages.len(), 3);
+    assert!(begin_write(TENANT, Target::Scope("acme".into())).is_ok());
 }

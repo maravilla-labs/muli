@@ -34,6 +34,7 @@ use tracing::warn;
 
 use muli_core::traits::TenantQuotaStore;
 
+use crate::namespace_lock::LockError;
 use crate::storage::{FilesystemStorage, StorageError};
 
 /// One package selected for the move.
@@ -80,6 +81,9 @@ pub enum MoveError {
     Conflict(Vec<String>),
     #[error("verification failed for {0}: the copy in the target differs from the source")]
     Verification(String),
+    /// The namespace is locked by another move, or writes did not drain.
+    #[error("busy: {0}")]
+    Busy(String),
     #[error("storage error: {0}")]
     Storage(String),
 }
@@ -138,6 +142,26 @@ pub async fn move_namespace(
     let target_root = root.join(target);
     let storage = FilesystemStorage::new(root).await?;
 
+    // Publishes, yanks and deploys to the namespace (in either tenant) are
+    // refused with 423 until the move is over; writes already running finish
+    // first.
+    let wait = std::time::Duration::from_secs(30);
+    let mut _locks = Vec::new();
+    for tenant in [source, target].into_iter().filter(|_| !dry_run) {
+        _locks.push(
+            crate::namespace_lock::begin_move(tenant, bare, scope_only, wait)
+                .await
+                .map_err(|e| match e {
+                    LockError::AlreadyMoving => {
+                        MoveError::Busy("another move of this namespace is running".into())
+                    }
+                    LockError::WritersBusy => {
+                        MoveError::Busy("writes to the namespace did not finish in time".into())
+                    }
+                })?,
+        );
+    }
+
     let mut selected = select_packages(&storage, &source_root, source, bare, scope_only).await?;
     selected.sort_by(|a, b| (a.format, &a.name).cmp(&(b.format, &b.name)));
 
@@ -172,10 +196,6 @@ pub async fn move_namespace(
         report.packages = selected;
         return Ok(report);
     }
-
-    // Luat writers serialize on this lock; hold it so a publish cannot race a
-    // Luat package being moved.
-    let _luat_guard = crate::luat::storage::write_lock().await;
 
     for pkg in selected {
         let src = source_root.join(&pkg.path);

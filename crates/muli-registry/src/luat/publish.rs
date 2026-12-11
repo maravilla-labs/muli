@@ -42,7 +42,7 @@ async fn authorize(
     scope: &str,
     name: &str,
     version: &str,
-) -> Result<(), Response> {
+) -> Result<crate::namespace_lock::WriteGuard, Response> {
     let bad =
         |e: validation::LuatValidationError| error_json(StatusCode::BAD_REQUEST, &e.to_string());
     validation::validate_parts(scope, name).map_err(bad)?;
@@ -50,7 +50,10 @@ async fn authorize(
     let token = token.map(|Extension(t)| t);
     let user = identity::resolve_user(config, &tenant.tenant_id, token.as_ref()).await?;
     if identity::may_publish(config, &tenant.tenant_id, &user, scope).await? {
-        Ok(())
+        crate::namespace_lock::begin_write(
+            &tenant.tenant_id,
+            crate::namespace_lock::Target::Scope(scope.to_string()),
+        )
     } else {
         Err(error_json(
             StatusCode::FORBIDDEN,
@@ -102,9 +105,10 @@ pub async fn publish(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    if let Err(resp) = authorize(&config, &tenant, token, &scope, &name, &version).await {
-        return resp;
-    }
+    let _namespace = match authorize(&config, &tenant, token, &scope, &name, &version).await {
+        Ok(guard) => guard,
+        Err(resp) => return resp,
+    };
     let declared = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
@@ -218,9 +222,10 @@ async fn set_yanked(
     (scope, name, version): (String, String, String),
     yanked: bool,
 ) -> Response {
-    if let Err(resp) = authorize(config, tenant, token, &scope, &name, &version).await {
-        return resp;
-    }
+    let _namespace = match authorize(config, tenant, token, &scope, &name, &version).await {
+        Ok(guard) => guard,
+        Err(resp) => return resp,
+    };
     let _guard = luat_storage::write_lock().await;
     match luat_storage::set_yanked(storage, &tenant.tenant_id, &scope, &name, &version, yanked)
         .await

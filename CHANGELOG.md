@@ -65,7 +65,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   by removing the source copy; a rerun moves nothing. Each package is copied,
   renamed into place, compared with the source and only then removed from it.
   The usage counters of both tenants follow. The caller may not be the source
-  or the target tenant. Pause publishing to the namespace while it runs.
+  or the target tenant. While a move runs (not on `dry_run`), npm and Luat
+  publishes, Luat yank and unyank and Maven deploys to the namespace in either
+  tenant are refused with `423 Locked` ("retry shortly"); writes already in
+  flight finish first, and a second move of an overlapping namespace is
+  refused (`ABORTED`). The lock is per process.
 - `MULI_REGISTRY_TENANT_PER_HANDLE` is now recommended (and set in
   `.env.example`) for new installations: the registry isolates per tenant only,
   so an organization's CI publishes belong in the organization's own registry
