@@ -62,7 +62,7 @@ The CLI `muli server install/update` resolves the correct asset by OS/arch and v
    - `cargo test --workspace`
    - `npm --prefix packages/cli run build`
    - `npm --prefix packages/cli test`
-   - `npm --prefix packages/cli pack --dry-run`
+   - `(cd packages/cli && npm pack --dry-run)` (npm 11 ignores `--prefix` for `pack`)
 3. Update `CHANGELOG.md`:
    - move relevant entries from `Unreleased` to new version section
 4. Create and push tag: `vX.Y.Z`.
@@ -72,7 +72,7 @@ The CLI `muli server install/update` resolves the correct asset by OS/arch and v
 1. Ensure CLI validations are green:
    - `npm --prefix packages/cli run build`
    - `npm --prefix packages/cli test`
-   - `npm --prefix packages/cli pack --dry-run`
+   - `(cd packages/cli && npm pack --dry-run)` (npm 11 ignores `--prefix` for `pack`)
 2. Ensure `packages/cli/package.json` uses the intended release version.
 3. Ensure npm trusted publisher is configured on npm package settings.  
    For first-ever publish only: configure temporary `NPM_TOKEN` repo secret.
