@@ -1008,3 +1008,104 @@ async fn test_ssh_public_repo_push_denied_for_non_collaborator() {
         "push to public repo should fail for non-collaborator"
     );
 }
+
+/// Changing a repository's owner takes effect on the next SSH connection: the
+/// previous owner (still a user) is refused, another repository of the tenant
+/// that keeps its owner stays reachable.
+#[tokio::test]
+async fn test_ssh_owner_change_revokes_implicit_access() {
+    if !git_available() {
+        eprintln!("SKIP test_ssh_owner_change_revokes_implicit_access: git binary not found");
+        return;
+    }
+    let has_keygen = std::process::Command::new("ssh-keygen")
+        .arg("--help")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|_| true)
+        .unwrap_or(false);
+    if !has_keygen {
+        eprintln!("SKIP test_ssh_owner_change_revokes_implicit_access: ssh-keygen not found");
+        return;
+    }
+
+    let srv = start_server_with_ssh().await;
+    for name in ["owned-a", "owned-b"] {
+        let (status, _) = api_post(
+            &srv.http,
+            "/api/v1/repos",
+            json!({"namespace": NAMESPACE, "name": name, "description": "", "is_private": true}),
+        )
+        .await;
+        assert_eq!(status, 201);
+        let mut repo = srv
+            .http
+            .repo_store
+            .get_repository_by_name(TENANT, NAMESPACE, name)
+            .await
+            .unwrap()
+            .unwrap();
+        repo.owner_id = "user-1".to_string();
+        srv.http.repo_store.update_repository(&repo).await.unwrap();
+    }
+
+    let key_dir = TempDir::new().unwrap();
+    let (key_path, pub_key_str, fingerprint) = generate_key_pair(&key_dir).await;
+    srv.http
+        .ssh_key_store
+        .add_key(&SshKey {
+            id: uuid::Uuid::new_v4().to_string(),
+            tenant_id: TENANT.to_string(),
+            user_id: Some("user-1".to_string()),
+            fingerprint,
+            public_key: pub_key_str,
+            title: "owner key".to_string(),
+            permissions: vec![GitPermission::Pull, GitPermission::Push],
+            created_at: chrono::Utc::now(),
+        })
+        .await
+        .expect("add SSH key");
+
+    let git_ssh_cmd = format!(
+        "ssh -i {} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null",
+        key_path.display()
+    );
+    let clone = |name: &'static str| {
+        let url = format!(
+            "ssh://git@127.0.0.1:{}/{}/{}.git",
+            srv.ssh_addr.port(),
+            NAMESPACE,
+            name
+        );
+        let cmd = git_ssh_cmd.clone();
+        async move {
+            let dir = TempDir::new().unwrap();
+            tokio::process::Command::new("git")
+                .args(["clone", "--no-local", &url, "."])
+                .current_dir(dir.path())
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env("GIT_SSH_COMMAND", cmd)
+                .stderr(Stdio::null())
+                .status()
+                .await
+                .expect("git clone over SSH")
+                .success()
+        }
+    };
+
+    assert!(clone("owned-a").await, "the owner reaches its repository");
+
+    let mut repo = srv
+        .http
+        .repo_store
+        .get_repository_by_name(TENANT, NAMESPACE, "owned-a")
+        .await
+        .unwrap()
+        .unwrap();
+    repo.owner_id = "user-2".to_string();
+    srv.http.repo_store.update_repository(&repo).await.unwrap();
+
+    assert!(!clone("owned-a").await, "the former owner is refused");
+    assert!(clone("owned-b").await, "another repository keeps its owner");
+}

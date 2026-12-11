@@ -22,8 +22,8 @@ use muli_proto::{
     ListGitTokensRequest, ListGitTokensResponse, ListRepositoriesRequest, ListRepositoriesResponse,
     ListSshKeysByUserRequest, ListSshKeysRequest, ListSshKeysResponse, ListWebhooksRequest,
     ListWebhooksResponse, RemoveCollaboratorRequest, RemoveSshKeyRequest, RemoveSshKeyResponse,
-    RevokeGitTokenRequest, RevokeGitTokenResponse, SshKey as ProtoSshKey,
-    TransferRepositoryRequest, UpdateVisibilityRequest,
+    RevokeGitTokenRequest, RevokeGitTokenResponse, SetRepositoryOwnerRequest,
+    SshKey as ProtoSshKey, TransferRepositoryRequest, UpdateVisibilityRequest,
 };
 
 mod collaborator;
@@ -33,6 +33,9 @@ mod repo;
 mod ssh;
 mod token;
 mod webhook;
+
+#[cfg(test)]
+mod tests;
 
 pub struct GitServiceImpl {
     pub repo_store: Arc<dyn RepositoryStore>,
@@ -195,6 +198,13 @@ impl GitService for GitServiceImpl {
         request: Request<UpdateVisibilityRequest>,
     ) -> Result<Response<GitRepository>, Status> {
         self.update_repository_visibility_impl(request).await
+    }
+
+    async fn set_repository_owner(
+        &self,
+        request: Request<SetRepositoryOwnerRequest>,
+    ) -> Result<Response<GitRepository>, Status> {
+        self.set_repository_owner_impl(request).await
     }
 
     async fn create_impersonation_token(

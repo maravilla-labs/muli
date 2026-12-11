@@ -55,8 +55,10 @@ pub async fn check_repo_access(
         }
     };
 
-    // Owner check
-    if !repo.owner_id.is_empty() && repo.owner_id == user_id {
+    // Owner check: only a user owner has implicit access. An organization
+    // owner id names the organization, never a user; its members get access
+    // through their role below.
+    if repo.owner_type == OwnerType::User && !repo.owner_id.is_empty() && repo.owner_id == user_id {
         return RepoAccessVerdict::Allowed;
     }
 
@@ -641,6 +643,41 @@ mod tests {
         .await;
         assert_eq!(
             v,
+            RepoAccessVerdict::Denied {
+                reason: "access denied"
+            }
+        );
+    }
+
+    // ---------------------------------------------------------------
+    // Owner type
+    // ---------------------------------------------------------------
+
+    #[tokio::test]
+    async fn test_organization_owner_id_gives_no_implicit_user_access() {
+        let mut repo = make_repo(true, "alice");
+        repo.owner_type = crate::git::OwnerType::Organization;
+        let store = MockCollaboratorStore::new();
+
+        let verdict =
+            check_repo_access(&repo, Some("alice"), GitPermission::Pull, &store, None).await;
+        assert_eq!(
+            verdict,
+            RepoAccessVerdict::Denied {
+                reason: "access denied"
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn test_empty_owner_gives_no_implicit_access() {
+        let repo = make_repo(true, "");
+        let store = MockCollaboratorStore::new();
+
+        let verdict =
+            check_repo_access(&repo, Some("alice"), GitPermission::Pull, &store, None).await;
+        assert_eq!(
+            verdict,
             RepoAccessVerdict::Denied {
                 reason: "access denied"
             }

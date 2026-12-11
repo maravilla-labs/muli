@@ -940,3 +940,68 @@ async fn test_repo_scoped_token_and_lfs() {
     .await;
     assert_eq!(status, 403, "batch upload on another repository");
 }
+
+/// After the repository owner changes, the previous owner (still a user) is
+/// refused for LFS on that repository; another repository of the tenant that
+/// keeps its owner still serves LFS to the same token.
+#[tokio::test]
+async fn test_owner_change_revokes_lfs_access() {
+    if !git_available() {
+        eprintln!("SKIP: git binary not found");
+        return;
+    }
+    let srv = start_server_with_acl().await;
+    create_http_repo(&srv, "lfs-moved", true, Some("user-1")).await;
+    create_http_repo(&srv, "lfs-kept", true, Some("user-1")).await;
+
+    let data = b"owner change".to_vec();
+    let oid = {
+        use sha2::{Digest, Sha256};
+        hex::encode(Sha256::digest(&data))
+    };
+    let download =
+        json!({ "operation": "download", "objects": [{ "oid": oid, "size": data.len() }] });
+    for repo in ["lfs-moved", "lfs-kept"] {
+        let (status, _) = lfs_call(
+            &srv,
+            reqwest::Method::PUT,
+            &format!("/{NAMESPACE}/{repo}.git/info/lfs/objects/{oid}"),
+            &srv.http.token,
+            None,
+            Some(data.clone()),
+        )
+        .await;
+        assert_eq!(status, 200, "owner uploads to {repo}");
+    }
+
+    let mut repo = srv
+        .http
+        .repo_store
+        .get_repository_by_name(TENANT, NAMESPACE, "lfs-moved")
+        .await
+        .unwrap()
+        .unwrap();
+    repo.owner_id = "user-2".to_string();
+    srv.http.repo_store.update_repository(&repo).await.unwrap();
+
+    let (status, _) = lfs_call(
+        &srv,
+        reqwest::Method::POST,
+        &lfs_batch("lfs-moved"),
+        &srv.http.token,
+        Some(download.clone()),
+        None,
+    )
+    .await;
+    assert_eq!(status, 403, "former owner refused after the owner changed");
+    let (status, _) = lfs_call(
+        &srv,
+        reqwest::Method::POST,
+        &lfs_batch("lfs-kept"),
+        &srv.http.token,
+        Some(download),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "repository that keeps its owner still serves");
+}

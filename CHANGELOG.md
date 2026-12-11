@@ -17,6 +17,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   answers only after the data is removed. The record is deleted last. A tenant
   id recreated afterwards starts empty. Callers send metadata
   `x-tenant-id: <id>` (documented on the proto).
+- New admin RPC `GitService.SetRepositoryOwner(tenant_id, namespace, repo,
+  owner_id, owner_type)` changes a repository's owner (`owner_type` is `user`,
+  the default, or `organization`) and accepts an empty owner. It is idempotent
+  and takes effect on the next request over HTTP, LFS and SSH, because the
+  access check reads the repository every time. The implicit full access of
+  an owner now applies only to a user owner: an organization owner id names the
+  organization and grants no user implicit access (organization members keep
+  their role-based access, collaborators are unchanged).
 
 ## [0.5.6] - 2026-11-17
 

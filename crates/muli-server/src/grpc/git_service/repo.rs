@@ -9,7 +9,8 @@ use tracing::info;
 use muli_proto::{
     CreateRepositoryRequest, DeleteRepositoryRequest, DeleteRepositoryResponse,
     ForkRepositoryRequest, GetRepositoryRequest, GitRepository, ListRepositoriesRequest,
-    ListRepositoriesResponse, TransferRepositoryRequest, UpdateVisibilityRequest,
+    ListRepositoriesResponse, SetRepositoryOwnerRequest, TransferRepositoryRequest,
+    UpdateVisibilityRequest,
 };
 
 use muli_git::api::helpers::validate_path_component;
@@ -255,5 +256,59 @@ impl GitServiceImpl {
         );
 
         Ok(Response::new(repo_to_proto(&repo)))
+    }
+
+    pub async fn set_repository_owner_impl(
+        &self,
+        request: Request<SetRepositoryOwnerRequest>,
+    ) -> Result<Response<GitRepository>, Status> {
+        let (_caller_tenant, req) = validate_tenant(request, |r| &r.tenant_id)?;
+
+        let owner_type = parse_owner_type(&req.owner_type)?;
+        let mut repo = self
+            .repo_store
+            .get_repository_by_name(&req.tenant_id, &req.namespace, &req.repo)
+            .await
+            .map_err(|e| Status::internal(format!("Failed to look up repository: {e}")))?
+            .ok_or_else(|| {
+                Status::not_found(format!(
+                    "repository {}/{} not found",
+                    req.namespace, req.repo
+                ))
+            })?;
+
+        // Only the owner fields change; the access check reads the repository
+        // on every request, so the new owner applies immediately.
+        if repo.owner_id != req.owner_id || repo.owner_type != owner_type {
+            repo.owner_id = req.owner_id.clone();
+            repo.owner_type = owner_type;
+            repo.updated_at = chrono::Utc::now();
+            self.repo_store
+                .update_repository(&repo)
+                .await
+                .map_err(|e| Status::internal(format!("Failed to update repository: {e}")))?;
+        }
+
+        info!(
+            operation = "set_repository_owner",
+            tenant_id = %req.tenant_id,
+            repo = %format!("{}/{}", req.namespace, req.repo),
+            owner_type = %repo.owner_type_str(),
+            "audit: repository owner changed"
+        );
+
+        Ok(Response::new(repo_to_proto(&repo)))
+    }
+}
+
+/// Parse the wire owner type: empty or "user" is a user, "organization" an
+/// organization; anything else is refused rather than guessed.
+fn parse_owner_type(value: &str) -> Result<muli_core::git::OwnerType, Status> {
+    match value {
+        "" | "user" => Ok(muli_core::git::OwnerType::User),
+        "organization" => Ok(muli_core::git::OwnerType::Organization),
+        other => Err(Status::invalid_argument(format!(
+            "owner_type must be \"user\" or \"organization\", got {other:?}"
+        ))),
     }
 }

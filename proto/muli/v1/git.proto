@@ -42,6 +42,11 @@ service GitService {
   // Repository visibility
   rpc UpdateRepositoryVisibility(UpdateVisibilityRequest) returns (GitRepository);
 
+  // Change a repository's owner. The owner of a user-owned repository has full
+  // access implicitly; an empty owner or an organization owner grants no
+  // implicit access to any user. Idempotent.
+  rpc SetRepositoryOwner(SetRepositoryOwnerRequest) returns (GitRepository);
+
   // Impersonation tokens (admin creates short-lived token on behalf of a user)
   rpc CreateImpersonationToken(CreateImpersonationTokenRequest) returns (CreateGitTokenResponse);
 
@@ -304,6 +309,21 @@ message UpdateVisibilityRequest {
   string namespace = 2;
   string repo = 3;
   bool is_private = 4;
+}
+
+// --- Repository owner RPC ---
+
+message SetRepositoryOwnerRequest {
+  string tenant_id = 1;
+  string namespace = 2;
+  string repo = 3;
+  // User id (owner_type "user") or organization id (owner_type "organization").
+  // May be empty: the repository then has no owner, and access comes only from
+  // collaborators and organization membership.
+  string owner_id = 4;
+  // "user" (default when empty) or "organization". An organization owner does
+  // not grant implicit access to any user.
+  string owner_type = 5;
 }
 
 // --- Impersonation Token RPC ---
