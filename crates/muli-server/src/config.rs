@@ -37,7 +37,8 @@ pub struct ServerConfig {
     pub registry_domain: String,
     /// When true, an org-owned repo's CI publish credential targets the org's own
     /// registry tenant (its handle) instead of the shared git tenant. Off by
-    /// default. Mirrors the control plane's `muli_registry_tenant_per_handle`.
+    /// default so upgrades keep their behavior; new installations should turn it on
+    /// (`.env.example` does). Mirrors the control plane's `muli_registry_tenant_per_handle`.
     pub registry_tenant_per_handle: bool,
     /// When true, release asset downloads must name their release
     /// (`release_id`); requests without it are refused. Off by default so

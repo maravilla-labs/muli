@@ -46,6 +46,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   mismatch is the same NotFound as a missing asset. New setting
   `MULI_RELEASE_REQUIRE_RELEASE_ID` (default `false`) refuses downloads that
   omit `release_id`.
+- `MULI_REGISTRY_TENANT_PER_HANDLE` is now recommended (and set in
+  `.env.example`) for new installations: the registry isolates per tenant only,
+  so an organization's CI publishes belong in the organization's own registry
+  tenant. The built-in default is unchanged (`false`), so existing deployments
+  behave exactly as before.
 - Job logs mask secret values. Before a log line is buffered, streamed or
   stored, every value of a job env var flagged `secret` is replaced with `***`,
   including its base64 forms (standard and URL-safe, with or without padding,

@@ -115,6 +115,7 @@ All env vars continue to work identically and always take highest priority.
 | `MULI_REGISTRY_TLS_KEY_PATH` | PEM key for registry TLS | *(none)* |
 | `MULI_RELEASE_REQUIRE_RELEASE_ID` | Refuse release asset downloads that omit `release_id` (the asset's repository is checked either way) | `false` |
 | `MULI_PIPELINE_REQUIRE_REPO_ID` | Refuse run-scoped pipeline requests (step logs, artifacts, cancel, retry) that omit `repo_id` (a named repository is checked either way) | `false` |
+| `MULI_REGISTRY_TENANT_PER_HANDLE` | A pipeline of an organization-owned repo publishes to the registry tenant named after the organization instead of the shared git tenant. **Recommended `true` for new installations** (`.env.example` sets it); the built-in default stays `false` so upgrades do not change where existing deployments publish | `false` |
 | `MULI_LUAT_ENABLED` | Serve the Luat package API at `{tenant}.{MULI_REGISTRY_DOMAIN}` (see `crates/muli-registry/README.md`) | `false` |
 
 ### Git hosting (optional)
