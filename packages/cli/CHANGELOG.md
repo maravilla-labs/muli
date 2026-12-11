@@ -9,7 +9,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Security
 
-- Raised the minimum versions of the gRPC and protobuf runtime dependencies (`@grpc/grpc-js` 1.14.7, `protobufjs` 7.6.6) and refreshed the lockfile (also `ws` 8.23.2 through `ink`), which fixes the published advisories for crafted protobuf input, malformed gRPC messages and WebSocket memory use. No behavior change.
+- Raised the minimum versions of the gRPC and protobuf runtime dependencies (`@grpc/grpc-js` 1.14.7, `protobufjs` 7.6.6, `ws` 8.23.2) and refreshed the lockfile (also `ws` 8.23.2 through `ink`), which fixes the published advisories for crafted protobuf input, malformed gRPC messages and WebSocket memory use. No behavior change.
 
 ## [0.1.3] - 2026-03-10
 
