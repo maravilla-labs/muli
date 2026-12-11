@@ -98,44 +98,87 @@ pub fn token_allows(token: &Option<axum::Extension<AuthenticatedToken>>, name: &
     token.as_ref().is_none_or(|t| t.0.allows_package(name))
 }
 
+/// Percent-decode one raw path segment exactly once. `None` when it is not
+/// valid UTF-8 or still contains `%` afterwards (a double-encoded escape): the
+/// router decodes captures once, so anything else could reach a handler as
+/// text the scope check never saw.
+fn decode_segment(raw: &str) -> Option<String> {
+    let decoded = percent_encoding::percent_decode_str(raw)
+        .decode_utf8()
+        .ok()?
+        .into_owned();
+    (!decoded.contains('%')).then_some(decoded)
+}
+
 /// The package a registry path addresses, for the formats whose names a token
 /// scope can restrict (npm and Luat). `None` for a path that names no package
-/// (search, ping, identity), which the handlers filter themselves.
+/// or does not have exactly the shape of an npm or Luat route; a scoped token
+/// is refused on those.
+///
+/// Accepted shapes (segments after the prefix; every segment is decoded once):
+///
+/// - npm, `/-/npm/`: `{package}`, `{package}/-/{file}`, `@{scope}/{name}`,
+///   `@{scope}/{name}/-/{file}` (a client may also send `@scope%2fname` as
+///   `{package}`)
+/// - Luat, `/index/`: `@{scope}/{name}`
+/// - Luat, `/api/v1/packages/`: `@{scope}/{name}`, `.../{version}`,
+///   `.../{version}/download|yank|unyank`
 fn scoped_package(path: &str) -> Option<String> {
     let (rest, npm) = if let Some(r) = path.strip_prefix("/-/npm/") {
         (r, true)
-    } else if let Some(r) = path
-        .strip_prefix("/index/")
-        .or_else(|| path.strip_prefix("/api/v1/packages/"))
-    {
+    } else if let Some(r) = path.strip_prefix("/index/") {
+        (r, false)
+    } else if let Some(r) = path.strip_prefix("/api/v1/packages/") {
         (r, false)
     } else {
         return None;
     };
-    // Clients may encode the slash of a scoped name; compare the decoded form
-    // so an encoded name cannot slip past a namespace entry.
-    let rest = rest
-        .replace("%2f", "/")
-        .replace("%2F", "/")
-        .replace("%40", "@");
-    let mut segments = rest.split('/').filter(|s| !s.is_empty());
-    let first = segments.next()?;
-    // Luat routes always name `@scope/name`. Any other `/index/...` or
-    // `/api/v1/packages/...` path belongs to another format (the Cargo index,
-    // crate downloads), which a scoped token may not use.
-    if !npm && !first.starts_with('@') {
+    let luat_api = path.starts_with("/api/v1/packages/");
+    let segments: Vec<String> = rest
+        .split('/')
+        .map(decode_segment)
+        .collect::<Option<Vec<_>>>()?;
+    if segments.iter().any(String::is_empty) {
         return None;
     }
-    let name = if first.starts_with('@') {
-        format!("{first}/{}", segments.next().unwrap_or(""))
+    let seg = |i: usize| segments.get(i).map(String::as_str);
+
+    let name = if npm {
+        let (name, tail) = if seg(0)?.starts_with('@') && !seg(0)?.contains('/') {
+            (format!("{}/{}", seg(0)?, seg(1)?), 2)
+        } else {
+            (seg(0)?.to_string(), 1)
+        };
+        match segments.len() - tail {
+            0 => {}
+            2 if seg(tail) == Some("-") => {}
+            _ => return None,
+        }
+        // npm stores `@scope/name` as `scope__name`; a name containing `__`
+        // could address another namespace's directory.
+        if name.contains("__") {
+            return None;
+        }
+        name
     } else {
-        first.to_string()
+        // Luat names are always `@scope/name`, in exactly these shapes.
+        if segments.iter().any(|s| s.contains('/')) || !seg(0)?.starts_with('@') {
+            return None;
+        }
+        let valid = if luat_api {
+            match segments.len() {
+                2 | 3 => true,
+                4 => matches!(seg(3), Some("download" | "yank" | "unyank")),
+                _ => false,
+            }
+        } else {
+            segments.len() == 2
+        };
+        if !valid {
+            return None;
+        }
+        format!("{}/{}", seg(0)?, seg(1)?)
     };
-    // npm stores `@scope/name` as `scope__name`; a name containing `__` could
-    // name another namespace's directory, so a scoped token never reaches one.
-    if npm && name.contains("__") {
-        return Some(String::new());
-    }
     Some(name)
 }
 

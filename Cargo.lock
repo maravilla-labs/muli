@@ -3332,6 +3332,7 @@ dependencies = [
  "md-5",
  "muli-core",
  "muli-store",
+ "percent-encoding",
  "prometheus",
  "quick-xml",
  "reqwest",

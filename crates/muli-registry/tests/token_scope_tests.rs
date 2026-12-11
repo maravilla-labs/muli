@@ -289,3 +289,70 @@ async fn index_paths_of_other_formats_are_refused_to_scoped_tokens() {
     let (status, _, _) = get(&reg, UNBOUND, "/index/config.json").await;
     assert_ne!(status, 403);
 }
+
+#[tokio::test]
+async fn encoded_and_odd_paths_cannot_slip_past_the_scope_check() {
+    let reg = seeded().await;
+
+    // Underscores, letters and slashes written as escapes, double-encoded
+    // escapes and mixed-case hex: all refused for a scoped token.
+    for path in [
+        "/-/npm/@acme%5F%5Fx/y",
+        "/-/npm/@acme/x%5f%5fy",
+        "/-/npm/%40acme%2Fx%5F%5Fy",
+        "/-/npm/@acme%252fx",
+        "/-/npm/%2540acme%252Fx",
+        "/-/npm/%61cme%5F%5Fx",
+        "/-/npm/@acme/x%2",
+        "/-/npm/@acme/%ff",
+        "/index/@acme%252fx",
+        "/index/@globex%2Fy",
+        "/api/v1/packages/@acme%5F/x",
+    ] {
+        let (status, _, _) = get(&reg, ACME_SCOPED, path).await;
+        assert_eq!(status, 403, "{path}");
+    }
+
+    // A single-encoded slash in the scoped name is decoded once and checked.
+    let (status, _, _) = get(&reg, ACME_SCOPED, "/-/npm/@acme%2Fx").await;
+    assert_eq!(status, 200);
+    let (status, _, _) = get(&reg, ACME_SCOPED, "/-/npm/@globex%2Fy").await;
+    assert_eq!(status, 403);
+}
+
+#[tokio::test]
+async fn only_the_exact_luat_and_npm_route_shapes_pass_the_scope_gate() {
+    let reg = seeded().await;
+
+    // Extra segments after a valid Luat route are not that route.
+    for path in [
+        "/index/@acme/x/extra",
+        "/index/@acme/x/extra/more",
+        "/index/@acme/x/",
+        "/api/v1/packages/@acme/x/1.0.0/download/extra",
+        "/api/v1/packages/@acme/x/1.0.0/other",
+        "/api/v1/packages/@acme/x/1.0.0/download/",
+        "/-/npm/@acme/x/extra",
+        "/-/npm/@acme/x/-",
+        "/-/npm/@acme/x/-/a/b",
+        "/-/npm/x/-/a/b",
+    ] {
+        let (status, _, _) = get(&reg, ACME_SCOPED, path).await;
+        assert_eq!(status, 403, "{path}");
+    }
+
+    // The real routes still work for the scoped token and for unscoped ones.
+    for path in [
+        "/index/@acme/x",
+        "/api/v1/packages/@acme/x",
+        "/api/v1/packages/@acme/x/1.0.0",
+        "/api/v1/packages/@acme/x/1.0.0/download",
+        "/-/npm/@acme/x",
+        "/-/npm/@acme/x/-/x-1.0.0.tgz",
+    ] {
+        let (status, _, _) = get(&reg, ACME_SCOPED, path).await;
+        assert_eq!(status, 200, "{path}");
+        let (status, _, _) = get(&reg, UNBOUND, path).await;
+        assert_eq!(status, 200, "{path} (unscoped)");
+    }
+}

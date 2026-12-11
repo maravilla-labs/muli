@@ -54,6 +54,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   shape (`@scope/name` after `/index/` or `/api/v1/packages/`) are scope-checked
   as Luat; other `/index/...` paths (the Cargo index) are refused to scoped
   tokens like every non-npm, non-Luat format.
+- Scoped registry tokens: the path is percent-decoded exactly once before the
+  `__` and scope checks, and a path that is not valid UTF-8 or still contains
+  `%` afterwards (double-encoded) is refused. Only the exact npm and Luat route
+  shapes are scope-checked; any other shape (extra segments, other
+  `/index/...` or `/api/v1/packages/...` paths) is refused to a scoped token.
 - New administrative RPC `MoveRegistryNamespace(source_tenant_id,
   target_tenant_id, namespace, dry_run)` moves every npm, Luat and Maven
   package of a namespace (`@acme`: npm and Luat scope; `acme`: also Maven group
