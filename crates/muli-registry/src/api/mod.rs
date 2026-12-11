@@ -114,6 +114,7 @@ pub fn registry_router(
         // Extension must be outer so RegistryAuth is in request extensions
         // when auth_middleware runs.
         app = app
+            .layer(axum::middleware::from_fn(crate::auth::scope_middleware))
             .layer(axum::middleware::from_fn(crate::auth::auth_middleware))
             .layer(axum::Extension(auth));
     }

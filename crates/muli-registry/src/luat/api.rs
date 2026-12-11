@@ -228,6 +228,7 @@ pub async fn version_info(
 pub async fn search(
     State(storage): State<Arc<FilesystemStorage>>,
     Extension(tenant): Extension<TenantContext>,
+    token: Option<Extension<AuthenticatedToken>>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
     let number = |key: &str, default: usize| -> Result<usize, Response> {
@@ -249,7 +250,10 @@ pub async fn search(
         (Err(resp), _) | (_, Err(resp)) => return resp,
     };
     let all = match catalog::list_summaries(&storage, &tenant.tenant_id).await {
-        Ok(all) => all,
+        Ok(all) => all
+            .into_iter()
+            .filter(|s| crate::auth::token_allows(&token, &s.name))
+            .collect(),
         Err(e) => return internal(e, "failed to list packages"),
     };
     let (items, total) = catalog::search(all, params.get("q").map(String::as_str), page, per_page);

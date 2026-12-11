@@ -16,6 +16,19 @@ This document describes the current security posture and trust boundaries for Mu
 - Tenant scoping is enforced through `x-tenant-id` metadata and per-resource ownership checks.
 - Git/registry tokens are scoped per tenant and permission-checked (`pull` / `push` / `admin`).
 
+### Scoped registry tokens
+
+A registry token is limited to its tenant. `CreateRegistryToken` may further
+restrict it with `scope`: a list of namespaces (`@acme`, every package named
+`@acme/...`) and name prefixes (`ui-`). Names are compared exactly, so
+`@acme-evil/x` is outside `@acme`. A scoped token can read (metadata, tarball,
+index, search) and publish or yank only matching npm and Luat packages; a
+request for any other package is refused with 403 whether or not the package
+exists, and search results never include packages outside the scope. Container
+images, crates and Maven artifacts have no scope support yet, so a scoped
+token is refused there rather than allowed to bypass its scope. Tokens without
+a scope behave as before.
+
 ### Suspending a user
 
 `UserService.SuspendUser` / `ResumeUser` (admin API, idempotent) take a tenant

@@ -85,6 +85,36 @@ pub struct RegistryToken {
     /// own handle and org memberships; an unbound token cannot publish there.
     #[serde(default)]
     pub user_id: Option<String>,
+    /// Restricts the token below the tenant: the namespaces and package-name
+    /// prefixes it may read and publish. Empty means the whole tenant (the
+    /// behavior of tokens created before scopes existed). See
+    /// [`scope_matches`].
+    #[serde(default)]
+    pub scope: Vec<String>,
+}
+
+/// Whether a package `name` falls inside `scope`.
+///
+/// An empty scope allows every package. Otherwise one entry must match:
+/// - `@acme` (a leading `@`, no `/`) is a namespace: the npm scope or Luat
+///   owner. It matches `@acme/<anything>` and nothing else, so `@acme-evil/x`
+///   is outside it.
+/// - any other entry is a package-name prefix: `ui-` matches `ui-kit`,
+///   `team/` matches the OCI repository `team/app`, `com.acme` matches the
+///   Maven artifact `com.acme:lib`.
+///
+/// Names are compared exactly (case-sensitively), so a differently cased
+/// name is outside the scope rather than inside it.
+pub fn scope_matches(scope: &[String], name: &str) -> bool {
+    scope.is_empty()
+        || scope.iter().any(|entry| {
+            if entry.starts_with('@') && !entry.contains('/') {
+                name.strip_prefix(entry.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            } else {
+                name.starts_with(entry.as_str())
+            }
+        })
 }
 
 /// Storage quota and current usage for a tenant.
@@ -115,7 +145,25 @@ impl RegistryToken {
             expires_at,
             revoked: false,
             user_id: None,
+            scope: Vec::new(),
         }
+    }
+
+    /// Restrict the token to `scope` (see [`scope_matches`]).
+    pub fn with_scope(mut self, scope: Vec<String>) -> Self {
+        self.scope = scope;
+        self
+    }
+
+    /// Whether this token may touch the package `name` (always true for an
+    /// unscoped token).
+    pub fn allows_package(&self, name: &str) -> bool {
+        scope_matches(&self.scope, name)
+    }
+
+    /// Whether the token is restricted below the tenant.
+    pub fn is_scoped(&self) -> bool {
+        !self.scope.is_empty()
     }
 
     /// Bind the token to a tenant user.
@@ -160,6 +208,51 @@ impl TenantQuota {
 mod tests {
     use super::*;
     use chrono::Duration;
+
+    fn scope(entries: &[&str]) -> Vec<String> {
+        entries.iter().map(|e| e.to_string()).collect()
+    }
+
+    #[test]
+    fn empty_scope_allows_every_package() {
+        assert!(scope_matches(&[], "@acme/x"));
+        assert!(scope_matches(&[], "anything"));
+    }
+
+    #[test]
+    fn namespace_entry_matches_only_that_namespace() {
+        let s = scope(&["@acme"]);
+        assert!(scope_matches(&s, "@acme/x"));
+        assert!(scope_matches(&s, "@acme/deep-name"));
+        assert!(!scope_matches(&s, "@other/y"));
+        // A longer namespace that merely starts with the same letters is outside.
+        assert!(!scope_matches(&s, "@acme-evil/x"));
+        assert!(!scope_matches(&s, "@acme"));
+        // Unscoped names and other casing are outside.
+        assert!(!scope_matches(&s, "acme"));
+        assert!(!scope_matches(&s, "@ACME/x"));
+    }
+
+    #[test]
+    fn prefix_entries_match_by_prefix_and_entries_combine() {
+        let s = scope(&["ui-", "team/", "com.acme", "@acme"]);
+        assert!(scope_matches(&s, "ui-kit"));
+        assert!(scope_matches(&s, "team/app"));
+        assert!(scope_matches(&s, "com.acme:lib"));
+        assert!(scope_matches(&s, "@acme/x"));
+        assert!(!scope_matches(&s, "kit-ui"));
+        assert!(!scope_matches(&s, "other/app"));
+        assert!(!scope_matches(&s, "@other/y"));
+    }
+
+    #[test]
+    fn tokens_stored_before_scopes_existed_are_unscoped() {
+        let json = r#"{"id":"t","tenant_id":"x","token_hash":"h","permissions":["Pull"],
+            "description":"","created_at":"2026-01-01T00:00:00Z","expires_at":null,"revoked":false}"#;
+        let token: RegistryToken = serde_json::from_str(json).unwrap();
+        assert!(!token.is_scoped());
+        assert!(token.allows_package("@anything/at-all"));
+    }
 
     #[test]
     fn test_registry_token_new() {

@@ -152,6 +152,7 @@ fn default_size() -> usize {
 pub async fn search(
     State(storage): State<Arc<FilesystemStorage>>,
     Extension(tenant): Extension<TenantContext>,
+    token: Option<Extension<crate::auth::AuthenticatedToken>>,
     Query(query): Query<SearchQuery>,
 ) -> Response {
     let packages = npm_storage::list_packages(&storage, &tenant.tenant_id)
@@ -162,6 +163,7 @@ pub async fn search(
     let mut results: Vec<serde_json::Value> = Vec::new();
     for name in packages
         .into_iter()
+        .filter(|name| crate::auth::token_allows(&token, name))
         .filter(|name| text.is_empty() || name.to_lowercase().contains(&text))
         .take(query.size)
     {

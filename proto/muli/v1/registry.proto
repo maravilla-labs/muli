@@ -36,6 +36,12 @@ message CreateRegistryTokenRequest {
   // Bind the token to a tenant user (TenantUser.id). Required for publishing
   // Luat packages, whose scopes are authorized per user.
   optional string user_id = 5;
+  // Restrict the token below the tenant. Each entry is either a namespace
+  // ("@acme": every package named "@acme/...") or a package-name prefix
+  // ("ui-"). The token can then read and publish only matching packages in
+  // the formats that support scopes (npm and Luat); it is refused on the other
+  // formats. Empty (the default) means the whole tenant.
+  repeated string scope = 6;
 }
 
 message CreateRegistryTokenResponse {
@@ -59,6 +65,9 @@ message RegistryTokenInfo {
   optional Timestamp expires_at = 5;
   bool revoked = 6;
   optional string user_id = 7;
+  // The namespaces and name prefixes the token is limited to; empty means the
+  // whole tenant.
+  repeated string scope = 8;
 }
 
 message RevokeRegistryTokenRequest {

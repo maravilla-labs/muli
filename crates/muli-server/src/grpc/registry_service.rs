@@ -28,6 +28,45 @@ use super::util::{
     datetime_to_proto, extract_tenant_id, generate_token, hash_token, token_prefix, validate_tenant,
 };
 
+/// Most entries a token scope may hold.
+const MAX_SCOPE_ENTRIES: usize = 64;
+/// Longest single scope entry.
+const MAX_SCOPE_ENTRY_LEN: usize = 214;
+
+/// Validate and normalize the requested scope: entries are trimmed, blanks are
+/// rejected, duplicates dropped. A bare `@` or an `@ns/...` entry is not a
+/// namespace, so it is refused rather than silently matching the wrong thing.
+fn validate_scope(entries: &[String]) -> Result<Vec<String>, Status> {
+    if entries.len() > MAX_SCOPE_ENTRIES {
+        return Err(Status::invalid_argument(format!(
+            "scope may hold at most {MAX_SCOPE_ENTRIES} entries"
+        )));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for raw in entries {
+        let entry = raw.trim();
+        if entry.is_empty() || entry == "@" || entry.len() > MAX_SCOPE_ENTRY_LEN {
+            return Err(Status::invalid_argument(format!(
+                "invalid scope entry {raw:?}"
+            )));
+        }
+        if entry.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(Status::invalid_argument(format!(
+                "invalid scope entry {raw:?}"
+            )));
+        }
+        if entry.starts_with('@') && entry.contains('/') {
+            return Err(Status::invalid_argument(format!(
+                "scope entry {raw:?} must be a namespace such as \"@acme\" or a name prefix"
+            )));
+        }
+        if !out.iter().any(|e| e == entry) {
+            out.push(entry.to_string());
+        }
+    }
+    Ok(out)
+}
+
 pub struct RegistryServiceImpl {
     pub token_store: Arc<dyn RegistryTokenStore>,
     pub quota_store: Arc<dyn TenantQuotaStore>,
@@ -98,6 +137,7 @@ impl RegistryService for RegistryServiceImpl {
             req.description,
             expires_at,
         );
+        token = token.with_scope(validate_scope(&req.scope)?);
         if let Some(user_id) = req.user_id.filter(|u| !u.is_empty()) {
             let user = self
                 .user_store
@@ -160,6 +200,7 @@ impl RegistryService for RegistryServiceImpl {
                 expires_at: t.expires_at.map(datetime_to_proto),
                 revoked: t.revoked,
                 user_id: t.user_id,
+                scope: t.scope,
             })
             .collect();
 
@@ -227,6 +268,8 @@ impl RegistryService for RegistryServiceImpl {
         );
         // A rotated token keeps acting for the same user.
         new_token.user_id = old_token.user_id.clone();
+        // ...and keeps its scope, so rotation never widens a token.
+        new_token.scope = old_token.scope.clone();
 
         let new_token_id = self
             .token_store
@@ -398,5 +441,114 @@ impl RegistryService for RegistryServiceImpl {
         Ok(Response::new(GetRegistryVisibilityResponse {
             visibility: visibility.as_str().to_string(),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use muli_proto::{ListRegistryTokensRequest, RegistryPermission, RotateRegistryTokenRequest};
+    use muli_store::memory::{
+        MemoryRegistryTokenStore, MemoryRegistryVisibilityStore, MemoryTenantQuotaStore,
+        MemoryUserStore,
+    };
+
+    fn service() -> RegistryServiceImpl {
+        RegistryServiceImpl {
+            token_store: Arc::new(MemoryRegistryTokenStore::new()),
+            quota_store: Arc::new(MemoryTenantQuotaStore::new()),
+            visibility_store: Arc::new(MemoryRegistryVisibilityStore::new()),
+            user_store: Arc::new(MemoryUserStore::new()),
+        }
+    }
+
+    fn as_tenant<T>(msg: T, tenant: &str) -> Request<T> {
+        let mut req = Request::new(msg);
+        req.metadata_mut()
+            .insert("x-tenant-id", tenant.parse().unwrap());
+        req
+    }
+
+    fn create_req(scope: &[&str]) -> CreateRegistryTokenRequest {
+        CreateRegistryTokenRequest {
+            tenant_id: "acme-t".into(),
+            permissions: vec![RegistryPermission::Pull as i32],
+            description: "ci".into(),
+            ttl_seconds: None,
+            user_id: None,
+            scope: scope.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    async fn list(svc: &RegistryServiceImpl, tenant: &str) -> Vec<RegistryTokenInfo> {
+        svc.list_registry_tokens(as_tenant(
+            ListRegistryTokensRequest {
+                tenant_id: tenant.into(),
+            },
+            tenant,
+        ))
+        .await
+        .unwrap()
+        .into_inner()
+        .tokens
+    }
+
+    #[tokio::test]
+    async fn scope_is_stored_listed_and_kept_by_rotation() {
+        let svc = service();
+        let scoped = svc
+            .create_registry_token(as_tenant(create_req(&["@acme", "ui-", "@acme"]), "acme-t"))
+            .await
+            .unwrap()
+            .into_inner();
+        let unscoped = svc
+            .create_registry_token(as_tenant(create_req(&[]), "acme-t"))
+            .await
+            .unwrap()
+            .into_inner();
+
+        let tokens = list(&svc, "acme-t").await;
+        let by_id = |id: &str| tokens.iter().find(|t| t.id == id).unwrap();
+        // Duplicates collapse; order is kept.
+        assert_eq!(by_id(&scoped.token_id).scope, vec!["@acme", "ui-"]);
+        assert!(by_id(&unscoped.token_id).scope.is_empty());
+
+        // Rotation keeps the scope; it never widens a token.
+        let rotated = svc
+            .rotate_registry_token(as_tenant(
+                RotateRegistryTokenRequest {
+                    token_id: scoped.token_id.clone(),
+                    grace_period_seconds: Some(60),
+                },
+                "acme-t",
+            ))
+            .await
+            .unwrap()
+            .into_inner();
+        let tokens = list(&svc, "acme-t").await;
+        let new = tokens.iter().find(|t| t.id == rotated.token_id).unwrap();
+        assert_eq!(new.scope, vec!["@acme", "ui-"]);
+
+        // Another tenant's listing shows none of these.
+        assert!(list(&svc, "other-t").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn invalid_scope_entries_are_rejected() {
+        let svc = service();
+        for bad in [
+            vec![""],
+            vec!["  "],
+            vec!["@"],
+            vec!["@acme/x"],
+            vec!["a b"],
+        ] {
+            let err = svc
+                .create_registry_token(as_tenant(create_req(&bad), "acme-t"))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), tonic::Code::InvalidArgument, "{bad:?}");
+        }
+        assert!(list(&svc, "acme-t").await.is_empty());
     }
 }

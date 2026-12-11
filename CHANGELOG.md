@@ -37,6 +37,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   gains `suspended`, `suspended_at` and `suspended_reason` (new fields; stored
   users without them load as active). `PipelineRun` gains `actor_user_id`, the
   pusher of a push-triggered run.
+- Registry tokens can be scoped below the tenant. `CreateRegistryTokenRequest`
+  takes an optional `scope`: namespaces (`@acme`, matching `@acme/...`) and/or
+  package-name prefixes (`ui-`). A scoped token reads and publishes only
+  matching npm and Luat packages, on metadata, tarball, index, search (results
+  outside the scope are never listed), publish and yank; anything else gets 403.
+  Scoped tokens are refused on container, crate and Maven endpoints, which are
+  not scope-aware, instead of bypassing the scope. `ListRegistryTokens` returns
+  the scope and rotation keeps it. An empty scope (the default, and every
+  existing token) is the whole tenant, unchanged.
 
 ## [0.5.6] - 2026-11-17
 

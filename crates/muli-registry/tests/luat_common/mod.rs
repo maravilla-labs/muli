@@ -48,6 +48,10 @@ pub const ALICE_RO: &str = "readonly-luat-token-0003";
 pub const UNBOUND: &str = "unbound-luat-token-0004";
 pub const FOREIGN: &str = "foreign-luat-token-0005";
 /// A user whose handle is also an org's handle (`acme`), not a member of it.
+/// Alice's token limited to the `@acme` namespace.
+pub const ACME_SCOPED: &str = "scoped-acme-luat-token-0007";
+/// Alice's token limited to the `ui-` name prefix.
+pub const PREFIX_SCOPED: &str = "scoped-prefix-luat-token-0008";
 pub const NAMESAKE: &str = "namesake-luat-token-0006";
 
 pub struct LuatRegistry {
@@ -136,6 +140,19 @@ impl LuatRegistry {
         add_token(&tokens, TENANT, UNBOUND, vec![Pull, Push, Admin], None).await;
         add_token(&tokens, "other", FOREIGN, vec![Pull, Push], Some(&carol)).await;
         add_token(&tokens, TENANT, NAMESAKE, vec![Pull, Push], Some(&namesake)).await;
+        for (plaintext, scope) in [(ACME_SCOPED, "@acme"), (PREFIX_SCOPED, "ui-")] {
+            let token = RegistryToken::new(
+                TENANT.to_string(),
+                hash_token(plaintext),
+                token_prefix(plaintext),
+                vec![Pull, Push],
+                "scoped test".to_string(),
+                None,
+            )
+            .with_user(alice.id.clone())
+            .with_scope(vec![scope.to_string()]);
+            tokens.create_token(&token).await.unwrap();
+        }
 
         let visibility = Arc::new(MemoryRegistryVisibilityStore::new());
         visibility.set_visibility(TENANT, level).await.unwrap();

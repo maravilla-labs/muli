@@ -1883,7 +1883,6 @@ jobs:
                 tenant_id: TENANT.into(),
                 run_id: run_id.clone(),
                 step_name: step_name.clone(),
-                ..Default::default()
             },
             TENANT,
         ))

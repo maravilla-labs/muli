@@ -84,6 +84,82 @@ impl RegistryAuth {
 #[derive(Clone, Debug)]
 pub struct AuthenticatedToken(pub RegistryToken);
 
+impl AuthenticatedToken {
+    /// Whether the token may see or publish the package `name`. An unscoped
+    /// token may touch every package of its tenant.
+    pub fn allows_package(&self, name: &str) -> bool {
+        self.0.allows_package(name)
+    }
+}
+
+/// Whether the package filter of an optional authenticated token lets `name`
+/// through. Anonymous reads (public registries) have no token and no scope.
+pub fn token_allows(token: &Option<axum::Extension<AuthenticatedToken>>, name: &str) -> bool {
+    token.as_ref().is_none_or(|t| t.0.allows_package(name))
+}
+
+/// The package a registry path addresses, for the formats whose names a token
+/// scope can restrict (npm and Luat). `None` for a path that names no package
+/// (search, ping, identity), which the handlers filter themselves.
+fn scoped_package(path: &str) -> Option<String> {
+    let rest = path
+        .strip_prefix("/-/npm/")
+        .or_else(|| path.strip_prefix("/index/"))
+        .or_else(|| path.strip_prefix("/api/v1/packages/"))?;
+    // Clients may encode the slash of a scoped name; compare the decoded form
+    // so an encoded name cannot slip past a namespace entry.
+    let rest = rest
+        .replace("%2f", "/")
+        .replace("%2F", "/")
+        .replace("%40", "@");
+    let mut segments = rest.split('/').filter(|s| !s.is_empty());
+    let first = segments.next()?;
+    if first.starts_with('@') {
+        Some(format!("{first}/{}", segments.next().unwrap_or("")))
+    } else {
+        Some(first.to_string())
+    }
+}
+
+/// Paths a scoped token may use without naming a package (search results are
+/// filtered by the handlers, the others reveal nothing).
+fn is_package_free_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/-/ping" | "/-/whoami" | "/-/v1/search" | "/api/v1/packages" | "/api/v1/me"
+    )
+}
+
+/// Enforces a token's scope (see `RegistryToken::scope`). Runs inside
+/// [`auth_middleware`], which supplies the token.
+///
+/// A scoped token is limited to npm and Luat package names it covers, on every
+/// read and publish. Other formats (container images, crates, Maven) are not
+/// scope-aware, so a scoped token is refused there rather than silently
+/// allowed to bypass its scope.
+pub async fn scope_middleware(request: Request, next: Next) -> Response {
+    let token = request.extensions().get::<AuthenticatedToken>().cloned();
+    let Some(AuthenticatedToken(token)) = token.filter(|t| t.0.is_scoped()) else {
+        return next.run(request).await;
+    };
+    let path = request.uri().path().to_string();
+    let luat = crate::luat::is_luat_path(&path);
+    if is_package_free_path(&path) {
+        return next.run(request).await;
+    }
+    match scoped_package(&path) {
+        Some(name) if token.allows_package(&name) => next.run(request).await,
+        Some(_) => {
+            warn!(token_id = %token.id, "auth: package outside token scope");
+            forbidden_response("token scope does not include this package", luat)
+        }
+        None => {
+            warn!(token_id = %token.id, "auth: scoped token used on an unscoped format");
+            forbidden_response("scoped tokens are limited to npm and Luat packages", luat)
+        }
+    }
+}
+
 /// Hash a plaintext token with Argon2id.
 pub fn hash_token(plaintext: &str) -> String {
     token_hash::hash_token(plaintext).expect("Argon2id hashing failed")
