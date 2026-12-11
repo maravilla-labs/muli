@@ -563,6 +563,7 @@ impl DagExecutor {
 
     // ── Job builders ─────────────────────────────────────────────────────────
 
+    #[allow(clippy::too_many_arguments)]
     fn build_job_from_jobdef(
         &self,
         run: &PipelineRun,

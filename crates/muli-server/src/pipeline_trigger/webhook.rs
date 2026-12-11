@@ -93,12 +93,7 @@ impl PipelineTriggerImpl {
                 obj.insert("release".to_string(), rel.clone());
             }
         }
-        self.deliver_pipeline_webhook(
-            tenant_id,
-            repo_id,
-            WebhookEvent::PipelineCompleted,
-            payload,
-        )
-        .await;
+        self.deliver_pipeline_webhook(tenant_id, repo_id, WebhookEvent::PipelineCompleted, payload)
+            .await;
     }
 }

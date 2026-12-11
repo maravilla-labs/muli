@@ -236,5 +236,8 @@ async fn test_contents_api_commit_fires_push_webhook() {
         .find(|d| d.contains(&sha))
         .unwrap_or_else(|| panic!("no push webhook for {sha}; got {deliveries:?}"));
     assert!(push.contains("refs/heads/main"), "ref missing in: {push}");
-    assert!(push.contains(&"0".repeat(40)), "first commit has no parent: {push}");
+    assert!(
+        push.contains(&"0".repeat(40)),
+        "first commit has no parent: {push}"
+    );
 }

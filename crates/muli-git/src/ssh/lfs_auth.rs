@@ -18,6 +18,7 @@ use super::auth::{parse_lfs_authenticate_args, parse_repo_path};
 /// Handle `git-lfs-authenticate <repo> upload|download`.
 ///
 /// Resolves the tenant and returns JSON with the LFS endpoint URL.
+#[allow(clippy::too_many_arguments)]
 pub async fn handle_lfs_authenticate(
     channel: ChannelId,
     session: &mut Session,

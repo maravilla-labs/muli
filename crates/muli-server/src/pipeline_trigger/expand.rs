@@ -14,7 +14,7 @@ use muli_pipeline::yaml::schema::PipelineDef;
 use super::PipelineTriggerImpl;
 
 impl PipelineTriggerImpl {
-    /// 9. Expand steps/jobs (including matrix expansion) and create `StepRun`
+    /// Step 9: expand steps/jobs (including matrix expansion) and create `StepRun`
     /// records for the run. Returns the created steps.
     pub(crate) async fn expand_steps(
         &self,

@@ -214,10 +214,9 @@ pub async fn list_artifacts(
             // artifact-level metadata and stops one level too shallow (treating
             // the artifact name as a version and the group's last segment as the
             // artifact); requiring a real artifact file avoids that.
-            let candidate_versions =
-                list_versions(storage, tenant_id, &group_id, &entry_name)
-                    .await
-                    .unwrap_or_default();
+            let candidate_versions = list_versions(storage, tenant_id, &group_id, &entry_name)
+                .await
+                .unwrap_or_default();
             let mut versions = Vec::new();
             for v in candidate_versions {
                 let files = list_version_files(storage, tenant_id, &group_id, &entry_name, &v)

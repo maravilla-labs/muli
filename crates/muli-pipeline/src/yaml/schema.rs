@@ -320,7 +320,10 @@ mod tests {
             file: "CHANGELOG.md".to_string(),
         };
         let json = serde_json::to_value(&notes).unwrap();
-        assert_eq!(json, serde_json::json!({ "from": "changelog", "file": "CHANGELOG.md" }));
+        assert_eq!(
+            json,
+            serde_json::json!({ "from": "changelog", "file": "CHANGELOG.md" })
+        );
         let back: NotesDef = serde_json::from_value(json).unwrap();
         assert!(matches!(back, NotesDef::Changelog { file } if file == "CHANGELOG.md"));
     }

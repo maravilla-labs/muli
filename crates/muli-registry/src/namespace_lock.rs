@@ -97,6 +97,7 @@ impl Drop for WriteGuard {
 
 /// Register a write to `target` in `tenant`, or refuse it with 423 while a
 /// move holds that namespace.
+#[allow(clippy::result_large_err)] // a Response, built once per refused request
 pub fn begin_write(tenant: &str, target: Target) -> Result<WriteGuard, Response> {
     let mut st = state();
     if st.moving.iter().any(|m| m.covers(tenant, &target)) {

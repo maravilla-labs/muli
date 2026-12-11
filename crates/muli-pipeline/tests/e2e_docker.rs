@@ -1335,7 +1335,14 @@ jobs:
 
     let clone_url = "https://x-token:secret@git.example.com/t1/ns/repo.git";
     executor
-        .execute(&mut run, &pipeline_def, &step_runs, Some(clone_url), None, None)
+        .execute(
+            &mut run,
+            &pipeline_def,
+            &step_runs,
+            Some(clone_url),
+            None,
+            None,
+        )
         .await
         .unwrap();
 

@@ -221,10 +221,7 @@ async fn search_and_listing() {
     let (status, _, body) = reg.get("/api/v1/packages").await;
     assert_eq!(status, 200);
     assert_eq!(json(&body)["total"], 3);
-    assert_eq!(
-        names(&body),
-        ["@globex/forms", "@acme/icons", "@acme/ui"]
-    );
+    assert_eq!(names(&body), ["@globex/forms", "@acme/icons", "@acme/ui"]);
     let first = &json(&body)["packages"][0];
     assert_eq!(first["description"], "Form helpers");
     assert_eq!(first["latest"], "1.0.0");

@@ -155,7 +155,7 @@ impl PipelineTriggerImpl {
         }
     }
 
-    /// 7. Upsert the `Pipeline` record, reusing the existing ID for the same
+    /// Step 7: upsert the `Pipeline` record, reusing the existing ID for the same
     /// repo/name. Returns `None` on store error (skip this file).
     pub(crate) async fn upsert_pipeline_record(
         &self,
@@ -197,7 +197,7 @@ impl PipelineTriggerImpl {
         Some(pipeline)
     }
 
-    /// 8. Build and persist a `PipelineRun` (with resolved secrets), incrementing
+    /// Step 8: build and persist a `PipelineRun` (with resolved secrets), incrementing
     /// the tenant's daily run count. Returns `None` on store error (skip this file).
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn build_run(

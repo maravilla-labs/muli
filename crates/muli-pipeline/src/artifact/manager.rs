@@ -112,10 +112,7 @@ impl ArtifactHandler for ArtifactManager {
 
         info!(
             tenant_id,
-            run_id,
-            job_name,
-            size_bytes,
-            "uploaded job artifacts"
+            run_id, job_name, size_bytes, "uploaded job artifacts"
         );
 
         Ok(())

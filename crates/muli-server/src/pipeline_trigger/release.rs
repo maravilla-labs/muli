@@ -68,10 +68,7 @@ impl PipelineTriggerImpl {
     ) -> Result<Option<serde_json::Value>> {
         // (a) Resolve the tag. `$PIPELINE_TAG` in the tag field is the ref-derived
         // tag; an omitted tag falls back to the run's `refs/tags/*` ref.
-        let ref_tag = run
-            .ref_name
-            .strip_prefix("refs/tags/")
-            .map(str::to_string);
+        let ref_tag = run.ref_name.strip_prefix("refs/tags/").map(str::to_string);
         let tag_field_vars = pipeline_vars(run, repo, ref_tag.as_deref().unwrap_or(""));
         let tag = rel
             .tag
@@ -88,18 +85,31 @@ impl PipelineTriggerImpl {
         };
 
         // (b) Idempotency: a re-run must not duplicate an existing release.
-        if let Some(existing) = self.release_store.get_release_by_tag(&repo.id, &tag).await?
+        if let Some(existing) = self
+            .release_store
+            .get_release_by_tag(&repo.id, &tag)
+            .await?
             && existing.tenant_id == tenant_id
         {
             info!(tag = %tag, release_id = %existing.id, "release: already exists; skipping (idempotent)");
-            return Ok(Some(release_summary(&existing.id, &existing.tag, existing.assets.iter().map(|a| a.id.clone()).collect())));
+            return Ok(Some(release_summary(
+                &existing.id,
+                &existing.tag,
+                existing.assets.iter().map(|a| a.id.clone()).collect(),
+            )));
         }
 
         // (c) Create the git tag if requested and absent (idempotent helper).
         if rel.create_tag.unwrap_or(false)
             && let Err(e) = self
                 .git_storage
-                .create_tag(tenant_id, &repo.namespace, &repo.name, &tag, &run.commit_sha)
+                .create_tag(
+                    tenant_id,
+                    &repo.namespace,
+                    &repo.name,
+                    &tag,
+                    &run.commit_sha,
+                )
                 .await
         {
             warn!(tag = %tag, error = %e, "release: failed to create git tag (recording release anyway)");
@@ -108,7 +118,15 @@ impl PipelineTriggerImpl {
         // (d) Notes. Final interpolation context sees the resolved tag.
         let vars = pipeline_vars(run, repo, &tag);
         let notes = self
-            .build_notes(tenant_id, repo, run, job_name, &tag, rel.notes.as_ref(), &vars)
+            .build_notes(
+                tenant_id,
+                repo,
+                run,
+                job_name,
+                &tag,
+                rel.notes.as_ref(),
+                &vars,
+            )
             .await;
         let name = rel
             .name
@@ -131,7 +149,9 @@ impl PipelineTriggerImpl {
         self.release_store.create_release(&release).await?;
 
         // (f) Attach selected job archives as single release assets.
-        let asset_ids = self.attach_assets(tenant_id, run, &release, &rel.assets).await;
+        let asset_ids = self
+            .attach_assets(tenant_id, run, &release, &rel.assets)
+            .await;
 
         info!(
             tag = %tag,
@@ -159,7 +179,11 @@ impl PipelineTriggerImpl {
             None => String::new(),
             Some(NotesDef::Inline { text }) => interpolate(text, vars),
             Some(NotesDef::Changelog { file }) => {
-                match self.artifact_storage.download(tenant_id, &run.id, job_name).await {
+                match self
+                    .artifact_storage
+                    .download(tenant_id, &run.id, job_name)
+                    .await
+                {
                     Ok(archive) => read_text_from_archive(&archive, file).unwrap_or_else(|| {
                         warn!(
                             file = %file,
@@ -297,9 +321,18 @@ fn pipeline_vars(run: &PipelineRun, repo: &Repository, tag: &str) -> HashMap<Str
         ("PIPELINE_REF".to_string(), run.ref_name.clone()),
         ("PIPELINE_BRANCH".to_string(), branch),
         ("PIPELINE_RUN_ID".to_string(), run.id.clone()),
-        ("PIPELINE_RUN_NUMBER".to_string(), run.run_number.to_string()),
-        ("PIPELINE_COMMIT_MESSAGE".to_string(), run.commit_message.clone()),
-        ("PIPELINE_COMMIT_AUTHOR".to_string(), run.commit_author.clone()),
+        (
+            "PIPELINE_RUN_NUMBER".to_string(),
+            run.run_number.to_string(),
+        ),
+        (
+            "PIPELINE_COMMIT_MESSAGE".to_string(),
+            run.commit_message.clone(),
+        ),
+        (
+            "PIPELINE_COMMIT_AUTHOR".to_string(),
+            run.commit_author.clone(),
+        ),
         (
             "PIPELINE_REPO".to_string(),
             format!("{}/{}", repo.namespace, repo.name),
@@ -375,7 +408,10 @@ mod tests {
 
     #[test]
     fn interpolates_bare_and_braced() {
-        assert_eq!(interpolate("Release $PIPELINE_TAG", &vars()), "Release v1.2.3");
+        assert_eq!(
+            interpolate("Release $PIPELINE_TAG", &vars()),
+            "Release v1.2.3"
+        );
         assert_eq!(interpolate("[${PIPELINE_TAG}]", &vars()), "[v1.2.3]");
         assert_eq!(
             interpolate("$PIPELINE_TAG@$PIPELINE_SHA", &vars()),
@@ -385,7 +421,10 @@ mod tests {
 
     #[test]
     fn leaves_unknown_and_lone_dollar() {
-        assert_eq!(interpolate("$NOPE and ${MISSING}", &vars()), "$NOPE and ${MISSING}");
+        assert_eq!(
+            interpolate("$NOPE and ${MISSING}", &vars()),
+            "$NOPE and ${MISSING}"
+        );
         assert_eq!(interpolate("cost is $5", &vars()), "cost is $5");
         assert_eq!(interpolate("trailing $", &vars()), "trailing $");
     }

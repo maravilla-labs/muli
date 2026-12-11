@@ -19,8 +19,9 @@ use super::git_meta::ci_clone_url_target;
 use crate::pipeline_clone_url::build_ci_clone_url;
 
 impl PipelineTriggerImpl {
-    /// 10-11. Mint a pull-only CI token, execute the run via the DAG executor,
+    /// Steps 10-11: mint a pull-only CI token, execute the run via the DAG executor,
     /// revoke the token, and deliver the completion webhook (with artifacts).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn execute_run(
         &self,
         tenant_id: &str,
@@ -148,12 +149,15 @@ impl PipelineTriggerImpl {
         let artifacts_json: serde_json::Value =
             match self.artifact_store.list_by_run(tenant_id, &run.id).await {
                 Ok(artifacts) => serde_json::json!(
-                    artifacts.iter().map(|a| serde_json::json!({
-                        "id": a.id,
-                        "name": a.name,
-                        "step_name": a.step_name,
-                        "size_bytes": a.size_bytes,
-                    })).collect::<Vec<_>>()
+                    artifacts
+                        .iter()
+                        .map(|a| serde_json::json!({
+                            "id": a.id,
+                            "name": a.name,
+                            "step_name": a.step_name,
+                            "size_bytes": a.size_bytes,
+                        }))
+                        .collect::<Vec<_>>()
                 ),
                 Err(e) => {
                     warn!(error = %e, "pipeline trigger: failed to list artifacts for webhook");
