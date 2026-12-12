@@ -28,7 +28,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          # npm@latest (installed below for trusted publishing) needs Node ^22.22.2,
+          # ^24.15.0 or >= 26, so Node 20 fails before anything is published.
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
           scope: '@maravilla-labs'
           cache: npm
